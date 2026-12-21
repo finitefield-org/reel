@@ -1,0 +1,282 @@
+use std::path::Path;
+use std::process::Command;
+
+use assert_cmd::cargo::cargo_bin_cmd;
+use predicates::prelude::*;
+use serde_json::Value;
+use tempfile::tempdir;
+
+fn run_ffmpeg_gen(args: &[&str]) {
+    let output = Command::new("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-y"])
+        .args(args)
+        .output()
+        .expect("failed to execute ffmpeg");
+    assert!(
+        output.status.success(),
+        "ffmpeg fixture generation failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+fn probe_json(path: &Path) -> Value {
+    let output = Command::new("ffprobe")
+        .args([
+            "-v",
+            "error",
+            "-print_format",
+            "json",
+            "-show_format",
+            "-show_streams",
+        ])
+        .arg(path)
+        .output()
+        .expect("failed to execute ffprobe");
+    assert!(
+        output.status.success(),
+        "ffprobe failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    serde_json::from_slice(&output.stdout).expect("invalid ffprobe json")
+}
+
+#[test]
+fn doctor_succeeds_in_local_environment() {
+    cargo_bin_cmd!("reel")
+        .arg("doctor")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("[OK] ffmpeg:"))
+        .stdout(predicate::str::contains("[OK] ffprobe:"))
+        .stdout(predicate::str::contains("[OK] required filters"))
+        .stdout(predicate::str::contains("[OK] required encoders"));
+}
+
+#[test]
+fn init_creates_template_and_refuses_overwrite_without_force() {
+    let dir = tempdir().unwrap();
+    let target = dir.path().join("my_scenario.toml");
+
+    cargo_bin_cmd!("reel")
+        .args(["init", target.to_str().unwrap()])
+        .assert()
+        .success();
+    assert!(target.exists());
+
+    cargo_bin_cmd!("reel")
+        .args(["init", target.to_str().unwrap()])
+        .assert()
+        .code(2);
+
+    cargo_bin_cmd!("reel")
+        .args(["init", target.to_str().unwrap(), "--force"])
+        .assert()
+        .success();
+}
+
+#[test]
+fn builds_mixed_clips_with_transitions_and_bgm_end_to_end() {
+    let dir = tempdir().unwrap();
+    let opening_png = dir.path().join("opening.png");
+    let scene1_mp4 = dir.path().join("scene1.mp4");
+    let silent_mp4 = dir.path().join("silent.mp4");
+    let bgm_mp3 = dir.path().join("bgm.mp3");
+    let out_mp4 = dir.path().join("out/result.mp4");
+
+    // 1. Vertical image (to verify contain/cover scaling to 640x360)
+    run_ffmpeg_gen(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=0x224488:s=360x640:d=1",
+        "-frames:v",
+        "1",
+        opening_png.to_str().unwrap(),
+    ]);
+
+    // 2. Video with audio (3s, 320x240, 24fps, mono 44.1kHz -> normalized to 640x360, 30fps, stereo 48kHz)
+    run_ffmpeg_gen(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "testsrc=duration=3:size=320x240:rate=24",
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=440:duration=3:sample_rate=44100",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-ac",
+        "1",
+        scene1_mp4.to_str().unwrap(),
+    ]);
+
+    // 3. Silent video (2s, no audio stream)
+    run_ffmpeg_gen(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "smptebars=duration=2:size=640x480:rate=30",
+        "-c:v",
+        "libx264",
+        "-pix_fmt",
+        "yuv420p",
+        "-an",
+        silent_mp4.to_str().unwrap(),
+    ]);
+
+    // 4. Short BGM (2s -> looped across full timeline with start offset)
+    run_ffmpeg_gen(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "sine=frequency=220:duration=2:sample_rate=44100",
+        "-c:a",
+        "libmp3lame",
+        bgm_mp3.to_str().unwrap(),
+    ]);
+
+    // Expected duration:
+    // image(2.0) --[cut]--> video(2.0, trimmed from 0.5..2.5) --[fade 0.5]--> color(1.5) --[wipeleft 0.5]--> silent(1.5)
+    // = 2.0 + 2.0 - 0.5 + 1.5 - 0.5 + 1.5 = 6.0s
+    let scenario_path = dir.path().join("scenario.toml");
+    let scenario_toml = r##"
+version = 1
+
+[output]
+path = "out/result.mp4"
+width = 640
+height = 360
+fps = 30
+fit = "contain"
+background = "#101010"
+
+[output.video]
+preset = "veryfast"
+crf = 28
+
+[[clips]]
+type = "image"
+path = "opening.png"
+duration = 2.0
+fit = "cover"
+fade_in = 0.3
+
+[[clips]]
+type = "video"
+path = "scene1.mp4"
+start = 0.5
+end = 2.5
+volume = 0.8
+transition_out = { type = "fade", duration = 0.5 }
+
+[[clips]]
+type = "color"
+color = "#112233"
+duration = 1.5
+transition_out = { type = "wipeleft", duration = 0.5 }
+
+[[clips]]
+type = "video"
+path = "silent.mp4"
+duration = 1.5
+fade_out = 0.3
+
+[bgm]
+path = "bgm.mp3"
+volume = 0.2
+loop = true
+start = 0.2
+fade_in = 0.5
+fade_out = 0.5
+"##;
+    std::fs::write(&scenario_path, scenario_toml).unwrap();
+
+    // validate
+    cargo_bin_cmd!("reel")
+        .args(["validate", scenario_path.to_str().unwrap()])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("total=00:00:06.000"))
+        .stdout(predicate::str::contains("Scenario is valid."));
+
+    // dry-run
+    cargo_bin_cmd!("reel")
+        .args(["build", scenario_path.to_str().unwrap(), "--dry-run"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("concat=n=2:v=1:a=1"))
+        .stdout(predicate::str::contains("xfade=transition=fade"))
+        .stdout(predicate::str::contains("xfade=transition=wipeleft"))
+        .stdout(predicate::str::contains("normalize=0"));
+
+    // build
+    cargo_bin_cmd!("reel")
+        .args([
+            "build",
+            scenario_path.to_str().unwrap(),
+            "--no-progress",
+        ])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Done:"));
+
+    assert!(out_mp4.exists());
+
+    // Refuse overwrite without -y
+    cargo_bin_cmd!("reel")
+        .args([
+            "build",
+            scenario_path.to_str().unwrap(),
+            "--no-progress",
+        ])
+        .assert()
+        .code(2);
+
+    // Validate and dry-run still work when output already exists
+    cargo_bin_cmd!("reel")
+        .args(["validate", scenario_path.to_str().unwrap()])
+        .assert()
+        .success();
+    cargo_bin_cmd!("reel")
+        .args(["build", scenario_path.to_str().unwrap(), "--dry-run"])
+        .assert()
+        .success();
+
+    // Probe final output
+    let info = probe_json(&out_mp4);
+    let streams = info["streams"].as_array().unwrap();
+    let v = streams
+        .iter()
+        .find(|s| s["codec_type"] == "video")
+        .expect("video stream missing");
+    let a = streams
+        .iter()
+        .find(|s| s["codec_type"] == "audio")
+        .expect("audio stream missing");
+
+    assert_eq!(v["codec_name"], "h264");
+    assert_eq!(v["profile"], "High");
+    assert_eq!(v["pix_fmt"], "yuv420p");
+    assert_eq!(v["width"], 640);
+    assert_eq!(v["height"], 360);
+    assert_eq!(v["r_frame_rate"], "30/1");
+
+    assert_eq!(a["codec_name"], "aac");
+    assert_eq!(a["sample_rate"], "48000");
+    assert_eq!(a["channels"], 2);
+
+    let duration: f64 = info["format"]["duration"]
+        .as_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!(
+        (duration - 6.0).abs() < 0.15,
+        "expected duration ~6.0s, got {duration:.3}s"
+    );
+}

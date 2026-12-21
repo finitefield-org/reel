@@ -1,0 +1,65 @@
+# Example reel scenario (TOML)
+version = 1
+
+[output]
+path = "./out/final.mp4"
+width = 1920
+height = 1080
+fps = 30
+fit = "contain"
+background = "#000000"
+
+[output.video]
+codec = "libx264"
+profile = "high"
+crf = 20
+preset = "medium"
+pixel_format = "yuv420p"
+
+[output.audio]
+codec = "aac"
+bitrate = "192k"
+sample_rate = 48000
+channels = 2
+
+[[clips]]
+type = "image"
+path = "./assets/opening.png"
+duration = 3.0
+fit = "cover"
+fade_in = 0.5
+transition_out = { type = "fade", duration = 0.8 }
+
+[[clips]]
+type = "video"
+path = "./assets/scene1.mp4"
+start = "00:00:02.0"
+end = "00:00:10.5"
+volume = 1.0
+transition_out = { type = "wipeleft", duration = 0.5 }
+
+[[clips]]
+type = "color"
+color = "#111111"
+duration = 1.5
+transition_out = { type = "fade", duration = 0.5 }
+
+[[clips]]
+type = "video"
+path = "./assets/scene2.mov"
+duration = 6.0
+mute = true
+
+[[clips]]
+type = "image"
+path = "./assets/ending.jpg"
+duration = 4.0
+fade_out = 1.0
+
+[bgm]
+path = "./assets/bgm.mp3"
+volume = 0.25
+loop = true
+start = 0.0
+fade_in = 1.0
+fade_out = 2.0

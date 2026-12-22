@@ -62,7 +62,7 @@ impl Bar {
         Ok(())
     }
 
-    fn frame(&self, us: u64) -> Vec<u8> {
+    pub(super) fn frame(&self, us: u64) -> Vec<u8> {
         let w = self.width;
         let s = self.scale;
         let mut pixels = PANEL.repeat(w * self.height());

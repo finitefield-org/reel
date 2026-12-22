@@ -14,6 +14,7 @@ use crate::timeline::model::{ResolvedClipSource, ResolvedTimeline};
 
 mod bar;
 mod hls;
+mod player;
 
 use super::planner::FfmpegPlanner;
 use super::runner::{filter_script, interrupted_flag};
@@ -130,11 +131,6 @@ pub fn play(
             "pipe --stdout to a media player or omit it to use ffplay",
         ));
     }
-    let player_path = if args.stdout {
-        None
-    } else {
-        Some(resolve_tool_path(args.ffplay.as_deref(), "ffplay")?)
-    };
     let available = timeline.total_duration.saturating_sub(start);
     let duration = args.duration.unwrap_or(available).min(available);
     let flag = detect_filter_complex_flag(ffmpeg);
@@ -146,7 +142,19 @@ pub fn play(
         duration.to_human()
     );
 
-    if let Some(player) = player_path {
+    if !args.stdout {
+        if args.ffplay.is_none() {
+            match player::play(&timeline, ffmpeg, flag, start, duration, &interrupted) {
+                Err(ReelError::Environment(message)) => {
+                    eprintln!("{message}. Falling back to ffplay")
+                }
+                result => return result,
+            }
+        }
+        let player = resolve_tool_path(
+            args.ffplay.as_deref().filter(|p| *p != Path::new("auto")),
+            "ffplay",
+        )?;
         return hls::play(
             &timeline,
             ffmpeg,
@@ -160,7 +168,7 @@ pub fn play(
 
     // --stdout remains a continuous, forward-only stream for external players.
     let (mut command, _script) =
-        stream_command(&mut timeline, ffmpeg, flag, start, duration, None)?;
+        stream_command(&mut timeline, ffmpeg, flag, start, duration, Output::Nut)?;
     command.args([
         "-c:v",
         "rawvideo",
@@ -191,13 +199,19 @@ pub fn play(
     }
 }
 
+enum Output<'a> {
+    Nut,
+    Hls(&'a bar::Bar),
+    Window,
+}
+
 fn stream_command(
     timeline: &mut ResolvedTimeline,
     ffmpeg: &Path,
     flag: FilterComplexFlag,
     start: DurationUs,
     duration: DurationUs,
-    bar: Option<&bar::Bar>,
+    output: Output<'_>,
 ) -> Result<(Command, tempfile::TempPath), ReelError> {
     let skip = seek(timeline, start);
     // Do not open later sources for a short preview or a single HLS segment.
@@ -216,7 +230,7 @@ fn stream_command(
         last.transition_out = None;
     }
     let (mut inputs, mut graph) = FfmpegPlanner::inputs(timeline);
-    if let Some(bar) = bar {
+    if let Output::Hls(bar) = output {
         let index = timeline
             .clips
             .iter()
@@ -254,22 +268,42 @@ fn stream_command(
     }
     let script = filter_script(&graph.script)?;
     let mut command = Command::new(ffmpeg);
+    let window = matches!(output, Output::Window);
+    let from = if matches!(output, Output::Hls(_)) {
+        DurationUs::ZERO
+    } else {
+        skip
+    };
+    let range = [
+        "-ss",
+        &from.to_ffmpeg_seconds(),
+        "-t",
+        &duration.to_ffmpeg_seconds(),
+    ];
     command
         .stdin(Stdio::null())
-        .args(["-hide_banner", "-loglevel", "error", "-nostdin"])
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            if window { "quiet" } else { "error" },
+            "-nostdin",
+        ])
         .args(inputs)
         .arg(flag.as_str())
         .arg(&script)
-        .args(["-map", &graph.video_label, "-map", &graph.audio_label])
-        .args([
-            "-ss",
-            &if bar.is_some() {
-                "0".into()
-            } else {
-                skip.to_ffmpeg_seconds()
-            },
-            "-t",
-            &duration.to_ffmpeg_seconds(),
-        ]);
+        .args(["-map", &graph.video_label]);
+    if window {
+        // Keep the two raw streams separate. Descriptor 2 carries only PCM.
+        command
+            .args(range)
+            .args(["-pix_fmt", "yuv420p", "-f", "rawvideo", "pipe:1"])
+            .args(["-map", &graph.audio_label])
+            .args(range)
+            .args(["-ar", "48000", "-ac", "2", "-f", "s16le", "pipe:2"])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+    } else {
+        command.args(["-map", &graph.audio_label]).args(range);
+    }
     Ok((command, script))
 }

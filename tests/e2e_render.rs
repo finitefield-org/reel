@@ -517,7 +517,7 @@ duration = 10
 }
 
 #[test]
-fn preview_only_requires_a_player_for_windowed_playback() {
+fn preview_falls_back_to_ffplay_if_window_creation_fails() {
     use reel::media::tools::resolve_tool_path;
     let dir = tempdir().unwrap();
     let config = dir.path().join("preview.toml");
@@ -536,7 +536,8 @@ duration = 0.2
     )
     .unwrap();
     let mut cmd = cargo_bin_cmd!("reel");
-    cmd.env("PATH", dir.path())
+    cmd.env("SDL_VIDEODRIVER", "invalid")
+        .env("PATH", dir.path())
         .env("REEL_CACHE_DIR", dir.path().join("cache"))
         .env("REEL_OFFLINE", "1")
         .arg("preview")
@@ -614,4 +615,93 @@ done
     assert!(late[track + 1] > early[track + 1] + 60);
     let clock = 101 * 160 * 3;
     assert_ne!(&early[clock..], &late[clock..]);
+}
+
+#[test]
+fn left_click_seeks_while_paused() {
+    use clap::Parser;
+    use reel::cli::{Cli, Command as Action};
+    use reel::media::{probe::FfprobeProber, tools::resolve_tool_path};
+    use sdl2::{
+        event::Event,
+        keyboard::{Keycode, Mod},
+        mouse::MouseButton,
+    };
+    use std::time::Duration;
+    // Isolate SDL's process-wide drivers and keep a hard timeout on playback.
+    if std::env::var_os("REEL_TEST_SDL_CLICK").is_none() {
+        assert_cmd::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "left_click_seeks_while_paused"])
+            .env("REEL_TEST_SDL_CLICK", "1")
+            .env("SDL_VIDEODRIVER", "dummy")
+            .env("SDL_AUDIODRIVER", "dummy")
+            .timeout(Duration::from_secs(12))
+            .assert()
+            .success();
+        return;
+    }
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("click.toml");
+    std::fs::write(
+        &path,
+        r##"
+version = 1
+[output]
+width = 320
+height = 180
+fps = 30
+[[clips]]
+type = "color"
+color = "#224466"
+duration = 32
+"##,
+    )
+    .unwrap();
+    let scenario = reel::scenario::loader::load_scenario(&path).unwrap();
+    let timeline = reel::timeline::resolver::resolve_timeline(
+        &scenario,
+        Some(Path::new("pipe:1")),
+        true,
+        &FfprobeProber::new(resolve_tool_path(None, "ffprobe").unwrap()),
+    )
+    .unwrap();
+    let Action::Preview(args) =
+        Cli::parse_from(["reel", "preview", path.to_str().unwrap()]).command
+    else {
+        unreachable!()
+    };
+    let sdl = sdl2::init().unwrap();
+    let events = sdl.event().unwrap();
+    let sender = events.event_sender();
+    let input = std::thread::spawn(move || {
+        let pause = || Event::KeyDown {
+            timestamp: 0,
+            window_id: 1,
+            keycode: Some(Keycode::Space),
+            scancode: None,
+            keymod: Mod::NOMOD,
+            repeat: false,
+        };
+        std::thread::sleep(Duration::from_millis(500));
+        sender.push_event(pause()).unwrap();
+        // 310/320 of 32s leaves one second of playback.
+        sender
+            .push_event(Event::MouseButtonDown {
+                timestamp: 0,
+                window_id: 1,
+                which: 0,
+                mouse_btn: MouseButton::Left,
+                clicks: 1,
+                x: 310,
+                y: 185,
+            })
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(300));
+        sender.push_event(pause()).unwrap();
+    });
+    let now = std::time::Instant::now();
+    reel::ffmpeg::preview::play(timeline, &resolve_tool_path(None, "ffmpeg").unwrap(), &args)
+        .unwrap();
+    input.join().unwrap();
+    assert!(now.elapsed() > Duration::from_millis(1500));
 }

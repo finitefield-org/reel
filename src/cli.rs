@@ -19,7 +19,7 @@ pub enum Command {
     Build(BuildArgs),
     /// Play a scenario with audio without writing the output file
     ///
-    /// Right-click to seek within the preview. Left/Right skip 10 seconds,
+    /// Click the bar to seek, or right-click the picture. Left/Right skip 10 seconds,
     /// Down/Up skip one minute. Space pauses or resumes. Q quits.
     Preview(PreviewArgs),
     /// Join video ranges in order, using seconds or HH:MM:SS.mmm
@@ -144,11 +144,11 @@ pub struct PreviewArgs {
     #[arg(long)]
     pub duration: Option<crate::scenario::duration::DurationUs>,
 
-    /// Use a specific ffplay executable
-    #[arg(long, value_name = "PATH", conflicts_with = "stdout")]
+    /// Use ffplay instead of the built-in player (right-click seeking only)
+    #[arg(long, value_name = "PATH", conflicts_with = "stdout", num_args = 0..=1, default_missing_value = "auto")]
     pub ffplay: Option<PathBuf>,
 
-    /// Send the NUT video/audio stream to stdout instead of launching ffplay
+    /// Send the NUT video/audio stream to stdout instead of opening a player
     #[arg(long)]
     pub stdout: bool,
 

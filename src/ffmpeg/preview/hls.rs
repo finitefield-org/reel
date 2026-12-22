@@ -56,7 +56,7 @@ impl Session<'_> {
             self.flag,
             self.start.saturating_add(offset),
             length,
-            Some(&bar),
+            Output::Hls(&bar),
         )?;
         // Give each independently encoded segment its position on the same clock.
         // PCM avoids encoder priming gaps where two segments meet.

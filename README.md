@@ -37,7 +37,7 @@ The actual FFmpeg version varies by platform. The downloads are third-party
 builds with their own licenses. For newer builds, install FFmpeg on PATH.
 
 `doctor`, `preview`, `build`, and `join` can fetch ffmpeg and ffprobe, including during a dry run.
-Only windowed `preview` requests ffplay. See [preview player setup](#preview-player-setup).
+Only external playback in `preview` requests ffplay. See [preview player setup](#preview-player-setup).
 `validate` only needs ffprobe. `init` and help commands require no download.
 No administrator privileges or system PATH changes are needed for the cache.
 
@@ -49,11 +49,11 @@ No administrator privileges or system PATH changes are needed for the cache.
 
 Set `REEL_CACHE_DIR` to choose a writable cache directory. Run `reel doctor`
 once while online to prepare ffmpeg and ffprobe. To cache ffplay as well,
-run a short preview such as `reel preview show.toml --duration 1` while online.
+run a short preview such as `reel preview show.toml --duration 1 --ffplay` while online.
 Set `REEL_OFFLINE=1`
 to prevent downloads. Unset the variable to allow them again.
 On other platforms, install FFmpeg manually with the `libx264` and `aac`
-encoders and include ffplay for windowed previews. The commands below for installing FFmpeg are optional on supported
+encoders and optionally ffplay for external playback. The commands below for installing FFmpeg are optional on supported
 platforms.
 
 If you have a prebuilt archive, choose the one for your OS and CPU, then
@@ -147,6 +147,8 @@ cd reel
 
 Build the optimized executable using the dependency versions in `Cargo.lock`.
 
+Building the bundled SDL2 player requires CMake and a C compiler. On Debian or Ubuntu install `cmake build-essential libx11-dev libasound2-dev`.
+
 ```sh
 rustc --version
 cargo --version
@@ -236,7 +238,7 @@ whole recordings, title cards, transitions, or background music.
 ## Preview a scenario
 
 Run `reel preview show.toml` to watch the timeline with sound before
-exporting. Playback starts in an **ffplay** window. Press **Space** to
+exporting. Playback starts in the built-in player. Press **Space** to
 pause or resume, **F** for full screen, and **Q** to quit. Closing the
 window also stops the preview.
 
@@ -255,13 +257,13 @@ reel preview show.toml --clip 2 --duration 15
   subsequent clips. Choose either `--clip` or `--start`.
 - `--duration` limits playback time. Omit it to play to the end.
 
-The bar below the picture shows elapsed time and total duration for the selected preview range. Gold ticks mark the start of each new clip, including the start of a transition. Right-click the bar to seek. The bar appears only in the preview window.
+The bar below the picture shows elapsed time and total duration for the selected preview range. Gold ticks mark the start of each new clip, including the start of a transition. **Left-click the bar** to seek, even while paused. The bar appears only in the preview window.
 
 **Right-click** in the player to seek within the preview range. The left
 edge is the beginning and the right edge is the end. Use **← / →** for
 10 seconds or **↓ / ↑** for one minute backward or forward.
 
-Reel serves short segments on demand over loopback (127.0.0.1). A jump
+The built-in player restarts decoding at the selected position. A jump
 may take a moment while FFmpeg prepares the destination. The preview
 uses the build's clip ranges, image durations, scaling, transitions,
 fades and audio mix. It leaves the output file untouched and works
@@ -270,8 +272,7 @@ The `--stdout` pipe remains forward-only.
 
 ### Preview player setup
 
-If ffplay is missing from PATH, the first windowed preview downloads the
-player archive for your platform.
+Use `--ffplay` to select the external player. Reel also falls back to it if the built-in player cannot open. In ffplay, use **right-click** to seek. Only this mode uses a loopback stream and downloads ffplay if missing.
 
 | Platform | Download | Approximate size |
 | --- | --- | --- |

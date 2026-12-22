@@ -26,7 +26,7 @@ reel 会按以下顺序查找每个所需程序的可执行文件。
 
 如果找不到 ffmpeg 或 ffprobe，reel 会通过 HTTPS 从 [ffmpeg-static b6.1.1](https://github.com/eugeneware/ffmpeg-static/releases/tag/b6.1.1) 下载缺少的程序。写入缓存之前，reel 会将每个文件的 SHA-256 与[预设校验值](../../src/media/b6.1.1.sha256)比对。每次使用缓存中的程序前也会重新校验。实际的 FFmpeg 版本因平台而异。这些程序由第三方构建，适用各自的许可证。如需更新的版本，请自行安装 FFmpeg 并将其添加到 PATH。
 
-`doctor`、`preview`、`build` 和 `join` 会按需下载 ffmpeg 和 ffprobe，使用 `--dry-run` 试运行时也可能下载。只有在窗口中执行 `preview` 时才会获取 ffplay，详见[预览播放器设置](#预览播放器设置)。`validate` 只需要 ffprobe。`init` 和查看帮助都不会触发下载。使用缓存无需管理员权限，也无需修改系统 PATH。
+`doctor`、`preview`、`build` 和 `join` 会按需下载 ffmpeg 和 ffprobe，使用 `--dry-run` 试运行时也可能下载。只有在使用外部播放器预览时才会获取 ffplay，详见[预览播放器设置](#预览播放器设置)。`validate` 只需要 ffprobe。`init` 和查看帮助都不会触发下载。使用缓存无需管理员权限，也无需修改系统 PATH。
 
 | 操作系统 | 默认缓存目录 |
 | --- | --- |
@@ -34,7 +34,7 @@ reel 会按以下顺序查找每个所需程序的可执行文件。
 | macOS | `~/Library/Caches/reel` |
 | Linux | `$XDG_CACHE_HOME/reel` 或 `~/.cache/reel` |
 
-设置 `REEL_CACHE_DIR` 可以指定可写的缓存目录。准备离线使用时，请先在联网状态下运行一次 `reel doctor`，获取 ffmpeg 和 ffprobe。要同时缓存 ffplay，请在联网时执行一次短暂预览，例如 `reel preview show.toml --duration 1`。设置 `REEL_OFFLINE=1` 可禁止下载，取消设置该环境变量即可恢复下载。在不支持自动下载的平台上，请手动安装带有 `libx264` 和 `aac` 编码器的 FFmpeg。如需窗口预览，还要安装 ffplay。支持自动下载的平台可以跳过以下手动安装 FFmpeg 的命令。
+设置 `REEL_CACHE_DIR` 可以指定可写的缓存目录。准备离线使用时，请先在联网状态下运行一次 `reel doctor`，获取 ffmpeg 和 ffprobe。要同时缓存 ffplay，请在联网时执行一次短暂预览，例如 `reel preview show.toml --duration 1 --ffplay`。设置 `REEL_OFFLINE=1` 可禁止下载，取消设置该环境变量即可恢复下载。在不支持自动下载的平台上，请手动安装带有 `libx264` 和 `aac` 编码器的 FFmpeg。如需外部播放器，还要安装 ffplay。支持自动下载的平台可以跳过以下手动安装 FFmpeg 的命令。
 
 使用预编译的压缩包时，请选择与操作系统和 CPU 匹配的版本并解压。[跨平台工作流](../../.github/workflows/platforms.yml)也会在构建成功后上传可执行文件作为构建产物。如果没有可执行文件，请参阅[从源码构建](#从源码构建)。
 
@@ -107,6 +107,8 @@ cd reel
 ```
 
 使用 `Cargo.lock` 锁定的依赖版本，构建经过优化的可执行文件。
+
+编译内置播放器 SDL2 需要 CMake 和 C 编译器。在 Debian / Ubuntu 上请安装 `cmake build-essential libx11-dev libasound2-dev`。
 
 ```sh
 rustc --version
@@ -183,7 +185,7 @@ reel join --clip "Talk 1.mp4" 00:10 00:30 --clip "Talk 1.mp4" 01:00 01:15 -o hig
 
 ## 预览剪辑方案
 
-运行 `reel preview show.toml`，即可在导出前预览时间线上的画面和声音。视频会在 **ffplay** 窗口中播放。按**空格键**暂停或继续，按 **F** 切换全屏，按 **Q** 退出。关闭窗口也会停止预览。
+运行 `reel preview show.toml`，即可在导出前预览时间线上的画面和声音。视频会在内置播放器中播放。按**空格键**暂停或继续，按 **F** 切换全屏，按 **Q** 退出。关闭窗口也会停止预览。
 
 ```sh
 reel validate show.toml
@@ -196,15 +198,15 @@ reel preview show.toml --clip 2 --duration 15
 - `--clip` 使用 `reel validate` 显示的片段编号，编号从 1 开始。如果片段开头有转场，预览会从转场开始，播完该片段后继续播放后续内容。`--clip` 和 `--start` 只能选用一个。
 - `--duration` 限制预览时长。省略时会一直播放到结尾。
 
-画面下方的进度条显示所选预览范围内的已播放时间和总时长。黄色竖线标出下一个片段的起点。如果有转场，则标在转场开始处。右键单击进度条即可跳转。进度条仅在预览窗口中显示。
+画面下方的进度条显示所选预览范围内的已播放时间和总时长。黄色竖线标出下一个片段的起点。如果有转场，则标在转场开始处。**左键单击进度条**即可跳转，暂停时也可操作。进度条仅在预览窗口中显示。
 
 在播放窗口中**单击鼠标右键**，即可按水平位置跳转。最左端为预览范围的起点，最右端为终点。按 **← / →** 后退或前进 10 秒，按 **↓ / ↑** 后退或前进 1 分钟。
 
-reel 在本机（127.0.0.1）按需生成片段。跳转后可能需要稍等片刻。预览与导出使用相同的截取范围、图片显示时长、缩放、转场、淡入淡出和混音设置。预览不会创建或覆盖输出视频，也可以省略 `output.path`。最终画质和文件大小请在导出后确认。`--stdout` 管道输出仅支持顺序播放。
+跳转后可能需要稍等片刻。预览与导出使用相同的截取范围、图片显示时长、缩放、转场、淡入淡出和混音设置。预览不会创建或覆盖输出视频，也可以省略 `output.path`。最终画质和文件大小请在导出后确认。`--stdout` 管道输出仅支持顺序播放。
 
 ### 预览播放器设置
 
-如果在 PATH 中找不到 ffplay，首次使用窗口预览时会自动下载适用于当前平台的播放器压缩包。
+指定 `--ffplay` 或内置播放器无法启动时，会使用外部播放器 ffplay。此时请用右键跳转。如果未安装 ffplay，reel 会自动下载。
 
 | 平台 | 下载来源 | 大致大小 |
 | --- | --- | --- |

@@ -29,7 +29,18 @@ reel join --clip a.mp4 2 10.5 --clip b.mp4 00:01:00 00:01:05 -o final.mp4
 
 `--dry-run` で書き出し前に内容を確認できます。既存の出力ファイルを上書きする場合は `-y` を付けてください。
 
-TOML で指定する場合は、各動画の `[[clips]]` に `start` と `end` を設定します。`end` と `duration` は併用できません。
+### 設定ファイルで区間を指定する
+
+```bash
+reel init --join join.toml
+# join.toml を編集してから実行
+reel validate join.toml
+reel build join.toml
+```
+
+[結合用テンプレート](examples/join/scenario.toml) では、video1.mp4 の5秒から15秒と video2.mp4 の2.5秒から8.5秒を順につなぎ、16秒の joined.mp4 を作ります。入出力の相対パスは設定ファイルのあるフォルダが基準です。
+
+区間を増やすには `[[clips]]` のブロックをコピーし、各動画の `[[clips]]` に `start` と `end` を設定します。`end` と `duration` は併用できません。
 
 ## TOML シナリオの使い方
 

@@ -342,3 +342,42 @@ fn join_seeks_and_concatenates_ranges_in_argument_order() {
         .code(2)
         .stderr(predicate::str::contains("must be greater than start"));
 }
+
+#[test]
+fn join_template_builds_relative_to_config_directory() {
+    let dir = tempdir().unwrap();
+    let config = dir.path().join("project/join.toml");
+    cargo_bin_cmd!("reel")
+        .args(["init", "--join"])
+        .arg(&config)
+        .assert()
+        .success();
+    let project = config.parent().unwrap();
+    for name in ["video1.mp4", "video2.mp4"] {
+        run_ffmpeg_gen(&[
+            "-f",
+            "lavfi",
+            "-i",
+            "color=s=160x90:r=30:d=16",
+            project.join(name).to_str().unwrap(),
+        ]);
+    }
+    let template = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(
+        &config,
+        template.replace("[output]", "[output]\nwidth = 160\nheight = 90"),
+    )
+    .unwrap();
+    cargo_bin_cmd!("reel")
+        .arg("build")
+        .arg(&config)
+        .assert()
+        .success();
+    let info = probe_json(&project.join("joined.mp4"));
+    let duration = info["format"]["duration"]
+        .as_str()
+        .unwrap()
+        .parse::<f64>()
+        .unwrap();
+    assert!((duration - 16.0).abs() < 0.05);
+}

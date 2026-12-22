@@ -133,7 +133,12 @@ fn cmd_init(args: InitArgs) -> Result<(), ReelError> {
             source,
         })?;
     }
-    fs::write(&args.path, SAMPLE_SCENARIO_TEMPLATE).map_err(|source| ReelError::Io {
+    let template = if args.join {
+        include_str!("../examples/join/scenario.toml")
+    } else {
+        SAMPLE_SCENARIO_TEMPLATE
+    };
+    fs::write(&args.path, template).map_err(|source| ReelError::Io {
         context: format!("writing scenario template '{}'", args.path.display()),
         source,
     })?;

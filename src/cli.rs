@@ -112,6 +112,10 @@ pub struct InitArgs {
     #[arg(value_name = "PATH", default_value = "scenario.toml")]
     pub path: PathBuf,
 
+    /// Generate a video-only template with start and end times
+    #[arg(long)]
+    pub join: bool,
+
     /// Overwrite the file if it already exists
     #[arg(long)]
     pub force: bool,

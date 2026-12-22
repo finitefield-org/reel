@@ -1,0 +1,18 @@
+version = 1
+
+[output]
+path = "joined.mp4"
+
+# 設定ファイルからの相対パスで指定します。記載順に結合されます。
+[[clips]]
+type = "video"
+path = "video1.mp4"
+start = "00:00:05"
+end = "00:00:15"
+
+# 秒数でも指定できます。end は元動画の先頭からの終了時刻です。
+[[clips]]
+type = "video"
+path = "video2.mp4"
+start = 2.5
+end = 8.5

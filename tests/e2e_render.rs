@@ -216,11 +216,7 @@ fade_out = 0.5
 
     // build
     cargo_bin_cmd!("reel")
-        .args([
-            "build",
-            scenario_path.to_str().unwrap(),
-            "--no-progress",
-        ])
+        .args(["build", scenario_path.to_str().unwrap(), "--no-progress"])
         .assert()
         .success()
         .stdout(predicate::str::contains("Done:"));
@@ -229,11 +225,7 @@ fade_out = 0.5
 
     // Refuse overwrite without -y
     cargo_bin_cmd!("reel")
-        .args([
-            "build",
-            scenario_path.to_str().unwrap(),
-            "--no-progress",
-        ])
+        .args(["build", scenario_path.to_str().unwrap(), "--no-progress"])
         .assert()
         .code(2);
 
@@ -279,4 +271,74 @@ fade_out = 0.5
         (duration - 6.0).abs() < 0.15,
         "expected duration ~6.0s, got {duration:.3}s"
     );
+}
+
+#[test]
+fn join_seeks_and_concatenates_ranges_in_argument_order() {
+    let dir = tempdir().unwrap();
+    let input = dir.path().join("two colors.mp4");
+    run_ffmpeg_gen(&[
+        "-f",
+        "lavfi",
+        "-i",
+        "color=red:s=160x90:r=30:d=1[r];color=blue:s=160x90:r=30:d=1[b];[r][b]concat=n=2",
+        input.to_str().unwrap(),
+    ]);
+    cargo_bin_cmd!("reel")
+        .current_dir(dir.path())
+        .args([
+            "join",
+            "--clip",
+            "two colors.mp4",
+            "00:01.2",
+            "1.7",
+            "--clip",
+            "two colors.mp4",
+            "0.2",
+            "0.7",
+            "-o",
+            "joined.mp4",
+        ])
+        .assert()
+        .success();
+    let out = dir.path().join("joined.mp4");
+    let duration = probe_json(&out)["format"]["duration"]
+        .as_str()
+        .unwrap()
+        .parse::<f64>()
+        .unwrap();
+    assert!((duration - 1.0).abs() < 0.05);
+    let frames = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(out)
+        .args([
+            "-vf",
+            "fps=2,scale=1:1",
+            "-pix_fmt",
+            "rgb24",
+            "-f",
+            "rawvideo",
+            "-",
+        ])
+        .output()
+        .unwrap();
+    assert!(frames.status.success());
+    assert!(matches!(
+        frames.stdout.as_slice(),
+        [0..=30, _, 200..=255, 200..=255, _, 0..=30]
+    ));
+    cargo_bin_cmd!("reel")
+        .current_dir(dir.path())
+        .args([
+            "join",
+            "--clip",
+            "two colors.mp4",
+            "1",
+            "0.5",
+            "-o",
+            "bad.mp4",
+        ])
+        .assert()
+        .code(2)
+        .stderr(predicate::str::contains("must be greater than start"));
 }

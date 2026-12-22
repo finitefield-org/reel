@@ -5,13 +5,14 @@ use std::process::ExitCode;
 use clap::Parser;
 use tracing_subscriber::EnvFilter;
 
-use reel::cli::{BuildArgs, Cli, Command, InitArgs, ToolArgs, ValidateArgs};
+use reel::cli::{Cli, Command, InitArgs, JoinArgs, RenderOptions, ToolArgs, ValidateArgs};
 use reel::error::{ReelError, exit_code};
 use reel::ffmpeg::planner::FfmpegPlanner;
 use reel::ffmpeg::runner::{RunOptions, run_ffmpeg};
 use reel::media::doctor::{detect_filter_complex_flag, print_doctor_report, run_doctor};
 use reel::media::probe::FfprobeProber;
 use reel::scenario::loader::load_scenario;
+use reel::scenario::schema::{ClipConfig, SUPPORTED_SCHEMA_VERSION, Scenario, VideoClipConfig};
 use reel::timeline::model::ResolvedTimeline;
 use reel::timeline::resolver::resolve_timeline;
 
@@ -84,8 +85,13 @@ fn main() -> ExitCode {
 
     let result = match cli.command {
         Command::Build(args) => {
-            init_logging(args.verbose);
-            cmd_build(args)
+            init_logging(args.options.verbose);
+            load_scenario(&args.scenario)
+                .and_then(|scenario| render(scenario, args.output.as_deref(), args.options))
+        }
+        Command::Join(args) => {
+            init_logging(args.options.verbose);
+            cmd_join(args)
         }
         Command::Validate(args) => {
             init_logging(args.verbose);
@@ -161,14 +167,47 @@ fn cmd_validate(args: ValidateArgs) -> Result<(), ReelError> {
     Ok(())
 }
 
-fn cmd_build(args: BuildArgs) -> Result<(), ReelError> {
+fn cmd_join(args: JoinArgs) -> Result<(), ReelError> {
+    // clap enforces exactly three values per --clip occurrence.
+    let mut clips = Vec::new();
+    for (i, range) in args.clip.chunks_exact(3).enumerate() {
+        let parse_time = |field: &str, value: &str| {
+            value.parse().map_err(|err: String| {
+                ReelError::Validation(vec![format!("clip #{}.{field}: {err}", i + 1)])
+            })
+        };
+        clips.push(ClipConfig::Video(VideoClipConfig {
+            path: range[0].clone().into(),
+            start: Some(parse_time("start", &range[1])?),
+            end: Some(parse_time("end", &range[2])?),
+            duration: None,
+            volume: 1.0,
+            mute: false,
+            fit: None,
+            fade_in: None,
+            fade_out: None,
+            transition_out: None,
+        }));
+    }
+    render(
+        Scenario {
+            version: SUPPORTED_SCHEMA_VERSION,
+            output: Default::default(),
+            clips,
+            bgm: None,
+        },
+        Some(&args.output),
+        args.options,
+    )
+}
+
+fn render(scenario: Scenario, output: Option<&Path>, args: RenderOptions) -> Result<(), ReelError> {
     let ffmpeg = resolve_tool_path(args.tools.ffmpeg.as_deref(), "ffmpeg");
     let ffprobe = resolve_tool_path(args.tools.ffprobe.as_deref(), "ffprobe");
 
-    let scenario = load_scenario(&args.scenario)?;
     let prober = FfprobeProber::new(ffprobe);
     let allow_existing = args.overwrite || args.dry_run;
-    let timeline = resolve_timeline(&scenario, args.output.as_deref(), allow_existing, &prober)?;
+    let timeline = resolve_timeline(&scenario, output, allow_existing, &prober)?;
 
     let flag = detect_filter_complex_flag(&ffmpeg);
     let plan = FfmpegPlanner::plan(&timeline, &ffmpeg, flag, args.overwrite);

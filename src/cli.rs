@@ -17,6 +17,8 @@ pub struct Cli {
 pub enum Command {
     /// Build a video from a scenario TOML file
     Build(BuildArgs),
+    /// Join video ranges in order, using seconds or HH:MM:SS.mmm
+    Join(JoinArgs),
     /// Validate a scenario file and its referenced media without encoding
     Validate(ValidateArgs),
     /// Generate a sample scenario.toml template
@@ -42,10 +44,30 @@ pub struct BuildArgs {
     #[arg(value_name = "SCENARIO")]
     pub scenario: PathBuf,
 
-    /// Override output video path from the scenario
+    /// Output video path
     #[arg(short, long, value_name = "PATH")]
     pub output: Option<PathBuf>,
 
+    #[command(flatten)]
+    pub options: RenderOptions,
+}
+
+#[derive(Debug, clap::Args)]
+pub struct JoinArgs {
+    /// Repeat for each range. END is measured from the beginning of FILE.
+    #[arg(long, required = true, num_args = 3, value_names = ["FILE", "START", "END"])]
+    pub clip: Vec<String>,
+
+    /// Output video path
+    #[arg(short, long, value_name = "PATH")]
+    pub output: PathBuf,
+
+    #[command(flatten)]
+    pub options: RenderOptions,
+}
+
+#[derive(Debug, clap::Args)]
+pub struct RenderOptions {
     /// Overwrite the output file if it already exists
     #[arg(short = 'y', long)]
     pub overwrite: bool,

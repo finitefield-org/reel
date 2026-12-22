@@ -35,6 +35,21 @@ pub struct OutputConfig {
     pub audio: AudioCodecConfig,
 }
 
+impl Default for OutputConfig {
+    fn default() -> Self {
+        Self {
+            path: None,
+            width: default_width(),
+            height: default_height(),
+            fps: default_fps(),
+            fit: FitMode::default(),
+            background: default_background(),
+            video: VideoCodecConfig::default(),
+            audio: AudioCodecConfig::default(),
+        }
+    }
+}
+
 fn default_width() -> u32 {
     1920
 }

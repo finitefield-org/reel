@@ -10,6 +10,7 @@ pub const SUPPORTED_SCHEMA_VERSION: u32 = 1;
 #[serde(deny_unknown_fields)]
 pub struct Scenario {
     pub version: u32,
+    pub media_root: Option<PathBuf>,
     pub output: OutputConfig,
     pub clips: Vec<ClipConfig>,
     pub bgm: Option<BgmConfig>,

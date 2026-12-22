@@ -4,8 +4,7 @@ use std::path::{Path, PathBuf};
 use crate::error::ReelError;
 use crate::scenario::schema::{ClipConfig, Scenario};
 
-/// Loads a TOML scenario file and resolves all relative asset/output paths
-/// against the scenario file's parent directory.
+/// Resolve scenario-relative paths, applying media_root to video and image clips.
 pub fn load_scenario(path: &Path) -> Result<Scenario, ReelError> {
     let content = fs::read_to_string(path).map_err(|source| ReelError::ScenarioRead {
         path: path.to_path_buf(),
@@ -36,10 +35,14 @@ fn resolve_relative_paths(scenario: &mut Scenario, base_dir: &Path) {
         *output_path = resolve_one(output_path, base_dir);
     }
 
+    if let Some(root) = &mut scenario.media_root {
+        *root = resolve_one(root, base_dir);
+    }
+    let clip_dir = scenario.media_root.as_deref().unwrap_or(base_dir);
     for clip in &mut scenario.clips {
         match clip {
-            ClipConfig::Image(c) => c.path = resolve_one(&c.path, base_dir),
-            ClipConfig::Video(c) => c.path = resolve_one(&c.path, base_dir),
+            ClipConfig::Image(c) => c.path = resolve_one(&c.path, clip_dir),
+            ClipConfig::Video(c) => c.path = resolve_one(&c.path, clip_dir),
             ClipConfig::Color(_) => {}
         }
     }
@@ -93,6 +96,44 @@ path = "audio/bgm.mp3"
             _ => panic!("expected video"),
         }
         assert_eq!(s.bgm.unwrap().path, PathBuf::from("/proj/audio/bgm.mp3"));
+    }
+
+    #[test]
+    fn media_root_only_affects_relative_video_and_image_paths() {
+        let dir = std::env::current_dir().unwrap();
+        let external = dir.join("external.png");
+        for root in [PathBuf::from("素材"), dir.join("library")] {
+            let toml = format!(
+                r#"
+version = 1
+media_root = '{}'
+[output]
+path = "out.mp4"
+[[clips]]
+type = "video"
+path = "a.mp4"
+[[clips]]
+type = "image"
+path = "titles/05.png"
+duration = 2
+[[clips]]
+type = "image"
+path = '{}'
+duration = 1
+[bgm]
+path = "music.mp3"
+"#,
+                root.display(),
+                external.display()
+            );
+            let s = parse_scenario_str(&toml, &dir.join("test.toml"), &dir).unwrap();
+            let base = dir.join(root);
+            assert!(matches!(&s.clips[0], ClipConfig::Video(c) if c.path == base.join("a.mp4")));
+            assert!(matches!(&s.clips[1], ClipConfig::Image(c) if c.path == base.join("titles/05.png")));
+            assert!(matches!(&s.clips[2], ClipConfig::Image(c) if c.path == external));
+            assert_eq!(s.output.path.unwrap(), dir.join("out.mp4"));
+            assert_eq!(s.bgm.unwrap().path, dir.join("music.mp3"));
+        }
     }
 
     #[test]

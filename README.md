@@ -38,9 +38,34 @@ reel validate join.toml
 reel build join.toml
 ```
 
-[結合用テンプレート](examples/join/scenario.toml) では、video1.mp4 の5秒から15秒と video2.mp4 の2.5秒から8.5秒を順につなぎ、16秒の joined.mp4 を作ります。入出力の相対パスは設定ファイルのあるフォルダが基準です。
+[結合用テンプレート](examples/join/scenario.toml) では、video1.mp4 の5秒から15秒と video2.mp4 の2.5秒から8.5秒を順につなぎ、16秒の joined.mp4 を作ります。デフォルトでは、入出力の相対パスは設定ファイルのあるフォルダが基準です。
 
 区間を増やすには `[[clips]]` のブロックをコピーし、各動画の `[[clips]]` に `start` と `end` を設定します。`end` と `duration` は併用できません。
+
+### 動画・画像のルートフォルダを指定する
+
+`version` の直後、`[output]` より前に `media_root` を指定します。
+
+```toml
+version = 1
+media_root = "/Volumes/T7/media"
+
+[output]
+path = "joined.mp4"
+
+[[clips]]
+type = "image"
+path = "titles/05.png"
+duration = 3
+
+[[clips]]
+type = "video"
+path = "scene.mp4"
+start = 5
+end = 15
+```
+
+`media_root = "./media"` のように相対パスで指定すると、設定ファイルのあるフォルダが基準になります。省略時は従来どおりです。動画・画像の絶対パス、BGM と出力先の指定には影響しません。
 
 ## TOML シナリオの使い方
 

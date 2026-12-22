@@ -1,5 +1,6 @@
 # Example reel scenario (TOML)
 version = 1
+# media_root = "./media"  # Optional base directory for video and image clips
 
 [output]
 path = "./out/final.mp4"

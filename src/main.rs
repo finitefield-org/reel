@@ -19,6 +19,7 @@ use reel::timeline::resolver::resolve_timeline;
 const SAMPLE_SCENARIO_TEMPLATE: &str = r##"# reel scenario configuration (TOML)
 # Docs: https://github.com/ (see docs/design.md)
 version = 1
+# media_root = "./media"  # Optional base directory for video and image clips
 
 [output]
 path = "./out/final.mp4"
@@ -197,6 +198,7 @@ fn cmd_join(args: JoinArgs) -> Result<(), ReelError> {
     render(
         Scenario {
             version: SUPPORTED_SCHEMA_VERSION,
+            media_root: None,
             output: Default::default(),
             clips,
             bgm: None,

@@ -1,9 +1,10 @@
 version = 1
+# media_root = "./media"  # Optional base directory for video and image clips
 
 [output]
 path = "joined.mp4"
 
-# 設定ファイルからの相対パスで指定します。記載順に結合されます。
+# 相対パスは media_root（省略時は設定ファイルのあるフォルダ）が基準です。記載順に結合されます。
 [[clips]]
 type = "video"
 path = "video1.mp4"

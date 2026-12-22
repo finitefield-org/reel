@@ -1,129 +1,432 @@
 # reel
 
-TOML シナリオファイルから複数の動画・画像・単色クリップを結合し、Windows・Linux・macOS で MP4 動画を生成する Rust 製 CLI ツールです。
+**reel** is a command-line video editor for Windows, macOS, and Linux. It uses
+FFmpeg to trim recordings, join clips, show still images, and mix background
+music into a single MP4. It re-encodes the result, so your source clips can
+have different resolutions, frame rates, and audio formats.
 
-設計の詳細は [docs/design.md](docs/design.md) を参照してください。
+- [Install reel](#install-reel) if you already have a binary.
+- [Build from source](#build-from-source) if you have a checkout or need a binary for your platform.
+- [Test your installation](#first-render-without-source-files) with a two-second video.
+- [Join video ranges](#join-video-ranges) for a one-off edit.
+- [Write a scenario](#write-a-scenario) to save an edit, set the resolution, or add images and music.
+- [Command reference](#command-reference) and [troubleshooting](#troubleshooting) cover automation and common errors.
 
-## 必要環境
+## Install reel
 
-- ソースからビルドする場合は Rust 安定版（Edition 2024）
-- `ffmpeg` / `ffprobe` (`PATH` に配置されていること)
-  - 必要エンコーダ: `libx264`, `aac`
-  - フィルタグラフは FFmpeg バージョンを自動判定し、FFmpeg 7+ では `-/filter_complex`、FFmpeg 6 以下では `-filter_complex_script` を使用します。
+You need **reel**, **ffmpeg**, and **ffprobe**. The last two programs normally
+come in the same FFmpeg package. Choose a build with the `libx264` video
+encoder and the `aac` audio encoder. Rust is only needed to compile reel.
 
-## ビルドとインストール
+If you have a prebuilt archive, choose the one for your OS and CPU, then
+extract it. The [platform workflow](.github/workflows/platforms.yml) also
+uploads binaries as artifacts after successful builds. If you do not have
+a binary, install FFmpeg below and continue to [Build from source](#build-from-source).
 
-```bash
-cargo build --release --locked
-cargo install --path . --locked
+### Windows (PowerShell)
+
+1. Install FFmpeg. If you use Chocolatey, run `choco install ffmpeg -y` in
+   an administrator PowerShell window. For a manual installation, add the
+   folder containing `ffmpeg.exe` and `ffprobe.exe` to your user `Path`.
+2. Put `reel.exe` in a permanent folder such as `C:\Tools\reel`. Add that
+   folder to your user `Path` to run `reel` from any directory.
+3. Open a new PowerShell window and check all three programs.
+
+```powershell
+Get-Command reel, ffmpeg, ffprobe
+reel doctor
 ```
 
-ビルド済みの実行ファイルを使う場合、Rust は不要です。FFmpeg と ffprobe は別途用意してください。
-
-### Windows（PowerShell）
-
-FFmpeg と ffprobe を PATH に追加し、PowerShell を開き直します。以下は `reel.exe` のあるフォルダから実行する例です。
+If you prefer to keep the executable in your project folder, open PowerShell
+there and use `.\reel.exe` in place of `reel` throughout this guide.
 
 ```powershell
 .\reel.exe doctor
-.\reel.exe validate 'D:\大会 動画\am.toml'
-.\reel.exe build 'D:\大会 動画\am.toml' -y
+.\reel.exe validate 'D:\Video Projects\show.toml'
+.\reel.exe build 'D:\Video Projects\show.toml'
 ```
 
-TOML は UTF-8 で保存してください。Windows のパスは `media_root = 'D:\大会 動画\am'` のように一重引用符で囲むか、`media_root = "D:/大会 動画/am"` と書けます。`--dry-run` のコマンド表示は PowerShell 用です。
+### macOS
 
-### Linux（Ubuntu / Debian）
+Install FFmpeg with Homebrew, then run these commands in the directory
+containing the extracted `reel` binary.
 
-```bash
+```sh
+brew install ffmpeg
+mkdir -p "$HOME/.local/bin"
+install -m 755 ./reel "$HOME/.local/bin/reel"
+export PATH="$HOME/.local/bin:$PATH"
+reel doctor
+```
+
+To keep this directory on your PATH in future zsh sessions, add the
+`export PATH` line to `~/.zshrc`.
+
+### Linux (Debian or Ubuntu)
+
+Install FFmpeg and extract the archive for your CPU. Use the x64 archive
+for `x86_64` or the ARM64 archive for `aarch64`. Run `uname -m` to check.
+The example assumes the x64 archive is in the current directory.
+
+```sh
 sudo apt-get update
 sudo apt-get install -y ffmpeg
-chmod +x ./reel
-./reel doctor
-./reel validate /data/am.toml
-./reel build /data/am.toml -y
+tar -xzf reel-linux-x64.tar.gz
+mkdir -p "$HOME/.local/bin"
+install -m 755 ./reel "$HOME/.local/bin/reel"
+export PATH="$HOME/.local/bin:$PATH"
+reel doctor
 ```
 
-### 複数の OS で同じ設定を使う
+Add the `export PATH` line to `~/.profile` if your login shell does not
+already include that directory. On other distributions, install FFmpeg
+with your package manager and check the available encoders with `reel doctor`.
 
-`am.toml` と同じ場所に素材フォルダ `am` を置き、`media_root = "./am"` と指定すると、ドライブ名やマウント先を変更しても同じ設定を使えます。クリップには `path = "titles/01.png"` のように相対パスを指定し、大文字・小文字を実際のファイル名に合わせてください。
+### Check the installation
 
-## 開始・終了時間を指定して動画をつなぐ
+`reel doctor` checks both executables, the required filters, and the default
+encoders. Look for `[OK]` on each check. To use a specific FFmpeg installation
+without changing PATH, pass both executable paths to each command that needs them.
 
-`reel join` は、`--clip 動画ファイル 開始時間 終了時間` を指定した順につなぎます。同じ動画から複数の区間を選ぶこともできます。
-
-```bash
-reel join --clip a.mp4 2 10.5 --clip b.mp4 00:01:00 00:01:05 -o final.mp4
+```sh
+reel doctor --ffmpeg /opt/ffmpeg/bin/ffmpeg --ffprobe /opt/ffmpeg/bin/ffprobe
+reel build show.toml --ffmpeg /opt/ffmpeg/bin/ffmpeg --ffprobe /opt/ffmpeg/bin/ffprobe
 ```
 
-この例では a.mp4 の2秒から10.5秒までと、b.mp4 の1分から1分5秒までをつなぎ、合計13.5秒の動画を作ります。開始・終了はどちらも元動画の先頭からの時刻です。秒数、`MM:SS`、`HH:MM:SS` が使え、小数秒にも対応します。
+## Build from source
 
-`--dry-run` で書き出し前に内容を確認できます。既存の出力ファイルを上書きする場合は `-y` を付けてください。
+Install Git, a stable Rust toolchain with Cargo and Rust 2024 edition support,
+and a native linker. Use Xcode Command Line Tools on macOS, `build-essential`
+on Debian or Ubuntu, or Visual Studio Build Tools with the C++ desktop
+workload and a Windows SDK for the Windows MSVC toolchain. FFmpeg runs as
+a separate process. You do not need FFmpeg development headers.
 
-### 設定ファイルで区間を指定する
+If you already have the source, open a terminal in the directory containing
+`Cargo.toml`. Otherwise clone the repository first.
 
-```bash
-reel init --join join.toml
-# join.toml を編集してから実行
-reel validate join.toml
-reel build join.toml
+```sh
+git clone https://github.com/finitefield-org/reel.git
+cd reel
 ```
 
-[結合用テンプレート](examples/join/scenario.toml) では、video1.mp4 の5秒から15秒と video2.mp4 の2.5秒から8.5秒を順につなぎ、16秒の joined.mp4 を作ります。デフォルトでは、入出力の相対パスは設定ファイルのあるフォルダが基準です。
+Build the optimized executable using the dependency versions in `Cargo.lock`.
 
-区間を増やすには `[[clips]]` のブロックをコピーし、各動画の `[[clips]]` に `start` と `end` を設定します。`end` と `duration` は併用できません。
+```sh
+rustc --version
+cargo --version
+cargo build --release --locked
+```
 
-### 動画・画像のルートフォルダを指定する
+| Platform | Run directly from the repository |
+| --- | --- |
+| Windows PowerShell | `.\target\release\reel.exe doctor` |
+| macOS or Linux | `./target/release/reel doctor` |
 
-`version` の直後、`[output]` より前に `media_root` を指定します。
+To install the local checkout into Cargo's binary directory, run the
+following commands from the repository root.
+
+```sh
+cargo install --path . --locked
+reel --version
+reel doctor
+```
+
+Cargo normally installs to `$HOME/.cargo/bin` on macOS and Linux or
+`%USERPROFILE%\.cargo\bin` on Windows. Add that directory to PATH if needed.
+
+### Run the tests
+
+```sh
+cargo test --locked --lib
+cargo test --locked
+```
+
+The first command runs unit tests. The full suite also generates test media,
+renders videos, and checks the results with ffprobe. It needs both FFmpeg
+tools on PATH and an FFmpeg build that can encode the MP3 test fixture.
+For development, `cargo run --locked -- doctor` runs the local debug build.
+
+## First render without source files
+
+To check that encoding works before editing your own footage, save this
+as `test.toml` in an empty folder. It creates a two-second blue screen
+with a silent audio track.
 
 ```toml
 version = 1
-media_root = "/Volumes/T7/media"
 
 [output]
-path = "joined.mp4"
+path = "test.mp4"
+width = 1280
+height = 720
+
+[[clips]]
+type = "color"
+color = "#1557B0"
+duration = 2
+```
+
+```sh
+reel validate test.toml
+reel build test.toml
+ffprobe -v error -show_entries stream=codec_name,width,height,duration test.mp4
+```
+
+Expect an H.264 video stream at 1280 × 720 and an AAC audio stream.
+
+## Join video ranges
+
+Use `join` when you know the start and end times of each excerpt. Run this
+example in a folder containing `a.mp4` and `b.mp4`.
+
+```sh
+reel join --clip a.mp4 2 10.5 --clip b.mp4 00:01:00 00:01:05 -o final.mp4
+```
+
+The first excerpt lasts 8.5 seconds and the second lasts 5 seconds.
+The result is a 13.5-second video. Each `--clip` takes a file, a start
+time, and an **end time measured from the beginning of that file**.
+Repeat a file to use multiple excerpts. The argument order determines
+playback order. The output path is required.
+
+```sh
+reel join --clip "Talk 1.mp4" 00:10 00:30 --clip "Talk 1.mp4" 01:00 01:15 -o highlights.mp4 --dry-run
+```
+
+Remove `--dry-run` to render. Use a scenario for a custom resolution,
+whole recordings, title cards, transitions, or background music.
+
+## Write a scenario
+
+A scenario is a UTF-8 TOML file. You can write one directly or generate
+a template. The templates contain example paths. Replace them with your
+own filenames before validating.
+
+```sh
+reel init --join cuts.toml
+reel init show.toml
+```
+
+The [video-only template](examples/join/scenario.toml) uses two excerpts.
+The [mixed-media example](examples/basic/scenario.toml) includes images,
+video, a solid color, transitions, and music. Running `reel init` without a
+filename creates `scenario.toml`. Use `--force` only to replace an existing template.
+
+### Example project at 1280 × 720
+
+Arrange the files like this. The output directory is created during rendering.
+
+```text
+project/
+├── show.toml
+└── media/
+    ├── titles/
+    │   └── 01.png
+    ├── talk.mp4
+    └── interview.mp4
+```
+
+Save the following as `show.toml`. The example shows a title for seven seconds,
+plays an excerpt from the talk, inserts the entire interview, and resumes
+the talk at a later point. Use a talk recording at least 31 minutes and
+38 seconds long, or adjust the timestamps to match your footage.
+
+```toml
+version = 1
+media_root = "./media"
+
+[output]
+path = "out/show.mp4"
+width = 1280
+height = 720
+fps = 30
+fit = "contain"
+background = "#000000"
 
 [[clips]]
 type = "image"
-path = "titles/05.png"
-duration = 3
+path = "titles/01.png"
+duration = "7s"
 
 [[clips]]
 type = "video"
-path = "scene.mp4"
-start = 5
-end = 15
+path = "talk.mp4"
+start = "13:54"
+end = "27:25"
+
+[[clips]]
+type = "video"
+path = "interview.mp4"
+
+[[clips]]
+type = "video"
+path = "talk.mp4"
+start = "27:43"
+end = "31:38"
 ```
 
-`media_root = "./media"` のように相対パスで指定すると、設定ファイルのあるフォルダが基準になります。省略時は従来どおりです。動画・画像の絶対パス、BGM と出力先の指定には影響しません。
+From the `project` directory, check the clip order and total duration before
+starting a long render.
 
-## TOML シナリオの使い方
-
-```bash
-# 1. ffmpeg / ffprobe 環境の診断
-reel doctor
-
-# 2. サンプルシナリオ (scenario.toml) の作成
-reel init
-
-# 3. 整合性チェック（エンコードなし）
-reel validate scenario.toml
-
-# 4. 生成される ffmpeg コマンドと filter_complex を確認
-reel build scenario.toml --dry-run
-
-# 5. 動画を書き出す（既存ファイルを上書きする場合は -y / --overwrite）
-reel build scenario.toml -o out/final.mp4 -y
+```sh
+reel validate show.toml
+reel build show.toml --dry-run
+reel build show.toml
 ```
 
-## デフォルト出力仕様
+Open `out/show.mp4` to review the result. To keep the original render and
+write a second version, use `reel build show.toml -o out/revision.mp4`.
+To replace the configured output, use `reel build show.toml -y`.
 
-macOS（QuickTime Player / Safari）・Windows（標準メディアプレイヤー）・主要ブラウザで広く再生できるよう、以下を標準としています。
+### How paths work
 
-- コンテナ: MP4 (`-movflags +faststart`)
-- 映像: H.264 (`libx264`, `profile = "high"`, `yuv420p`, `crf = 20`, `preset = "medium"`)
-- 音声: AAC-LC (`48000 Hz`, ステレオ, `192k`)
+| Setting | Base for a relative path |
+| --- | --- |
+| `media_root` | Directory containing the TOML file |
+| Image or video `path` | `media_root`, or the TOML directory if omitted |
+| `output.path` and `bgm.path` | Directory containing the TOML file |
+| CLI `-o` and `join --clip` filenames | Current working directory |
 
-## サンプルシナリオ
+Place `media_root` **before** `[output]`. Absolute file paths are used
+directly. For a portable project, keep the media folder beside the TOML
+file and use forward slashes. Match filename capitalization exactly.
 
-[examples/basic/scenario.toml](examples/basic/scenario.toml) を参照してください。
+On Windows, either `media_root = "D:/Video Projects/media"` or
+`media_root = 'D:\Video Projects\media'` works. Single quotes preserve
+backslashes in TOML. Quote paths containing spaces on the command line.
+
+### Times and clip types
+
+Times accept numeric seconds (`2.5`) or strings such as `"500ms"`, `"7s"`,
+`"13:54"`, and `"01:02:03.500"`. Use quotes for clock values in TOML.
+
+| Clip type | Required fields | Timing |
+| --- | --- | --- |
+| `video` | `path` | Defaults to the entire file. Set `start`, `end`, or `start` plus `duration` to trim it. |
+| `image` | `path`, `duration` | Holds the image for the specified time. |
+| `color` | `color`, `duration` | Displays a solid `#RRGGBB` color. |
+
+Each `[[clips]]` block adds one clip in playback order. Start times default
+to zero. An end time must be later than the start and within the source.
+Use either `end` or `duration` for a video. For example, `start = 10` with
+`duration = 5` plays from second 10 to second 15.
+
+Set `volume = 0.5` on a video to reduce the audio gain by half, or
+`mute = true` to silence it. Images, solid colors, and videos without
+an audio track contribute silence.
+
+### Fades, transitions, and background music
+
+To insert a two-second black card, place this block before the next clip.
+
+```toml
+[[clips]]
+type = "color"
+color = "#000000"
+duration = 2
+transition_out = { type = "fade", duration = 0.5 }
+```
+
+By default, adjacent clips use a hard cut. A transition overlaps the next
+clip, so the example adds 1.5 seconds to the timeline. Other transition
+names include `dissolve`, `wipeleft`, and `slideup`. Support depends on
+your FFmpeg build. Leave `transition_out` off the last clip. Incoming and
+outgoing overlaps together must be shorter than the clip.
+
+Use `fade_in` and `fade_out` within a clip to fade its edges without changing
+the timeline length. Their combined duration cannot exceed the clip length.
+
+To mix music under the program, append this section to the scenario.
+Create an `audio` folder beside `show.toml` and put `music.mp3` inside it.
+
+```toml
+[bgm]
+path = "audio/music.mp3"
+volume = 0.2
+loop = true
+start = 0
+fade_in = 1
+fade_out = 2
+```
+
+`start` selects an offset in the music file. Set `loop = false` to let the
+music finish once. The default music gain is 0.3 and looping is enabled.
+
+### Output settings
+
+The default output is 1920 × 1080 at 30 fps. Use even dimensions with the
+default `yuv420p` pixel format. Set `fit` in `[output]` or override it on
+an individual image or video.
+
+| Fit | Result |
+| --- | --- |
+| `contain` (default) | Keep the whole frame and fill unused space with the background color. |
+| `cover` | Fill the frame and crop the excess. |
+| `stretch` | Resize to the exact dimensions, which can change the aspect ratio. |
+
+The following optional sections make the default encoding settings explicit.
+Place them after the output settings and before the first `[[clips]]` block.
+
+```toml
+[output.video]
+codec = "libx264"
+profile = "high"
+crf = 20
+preset = "medium"
+pixel_format = "yuv420p"
+
+[output.audio]
+codec = "aac"
+bitrate = "192k"
+sample_rate = 48000
+channels = 2
+```
+
+For H.264, a lower CRF generally improves quality and increases file size.
+To target a video bitrate instead, remove `crf` and set a value such as
+`bitrate = "4M"` under `[output.video]`. MP4 output uses `+faststart`.
+
+## Command reference
+
+| Command | Purpose |
+| --- | --- |
+| `reel doctor` | Check FFmpeg, ffprobe, filters, and encoders. |
+| `reel init [PATH] [--join] [--force]` | Create a scenario template. |
+| `reel validate SCENARIO` | Probe inputs and print the timeline without encoding. |
+| `reel build SCENARIO` | Render a TOML scenario. |
+| `reel join --clip FILE START END -o OUTPUT` | Render one or more ranges directly. |
+
+Use `reel --help` or `reel build --help` for the installed version's options.
+
+| Option | Commands | Effect |
+| --- | --- | --- |
+| `-o, --output PATH` | build, validate, join | Override the scenario output or supply the required join output. |
+| `-y, --overwrite` | build, join | Allow replacement of an existing output. |
+| `--dry-run` | build, join | Print the timeline, filter graph, and FFmpeg command without encoding. |
+| `--no-progress` | build, join | Disable the interactive progress bar for scripts and logs. |
+| `-v, --verbose` | build, validate, join | Enable debug logging. |
+| `--ffmpeg PATH`, `--ffprobe PATH` | doctor, build, validate, join | Specify external tools. Validation uses only ffprobe. |
+
+The dry-run command uses a placeholder for the temporary filter script.
+It displays PowerShell quoting on Windows and shell quoting on macOS and
+Linux. Use `reel build` to create the script and run the render.
+
+## Troubleshooting
+
+| Symptom | What to check |
+| --- | --- |
+| Command not found | Reopen your terminal after changing PATH. Try `./reel` or `.\reel.exe` from the binary directory. |
+| Missing encoder or filter | Run `reel doctor` and check which FFmpeg executable it uses. Install a build with the missing component. |
+| File not found | Check `media_root`, filename case, and the directory containing the scenario. Run `reel validate` again. |
+| Invalid clip range | Check that `end` is a source timestamp and that the excerpt fits within the file. |
+| Output already exists | Choose a new name with `-o` or explicitly allow replacement with `-y`. |
+| Render fails near completion | Check free space and write permissions in the output folder. Close applications locking the destination file. Retry with `-v`. |
+
+During rendering, reel writes a temporary file beside the destination and
+renames it after FFmpeg succeeds. Allow space for both the previous file
+and the new render. Press Ctrl+C to interrupt a running render.
+
+For scripts, exit codes are `0` for success, `1` for runtime errors, `2` for
+input errors, `3` for environment errors, and `130` for an interrupted render.
+
+See the [design document](docs/design.md) for implementation details in Japanese.

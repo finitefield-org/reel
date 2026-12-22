@@ -214,6 +214,22 @@ fade_out = 0.5
         .stdout(predicate::str::contains("xfade=transition=wipeleft"))
         .stdout(predicate::str::contains("normalize=0"));
 
+    // Preview includes the incoming transition and the mixed audio.
+    let preview = cargo_bin_cmd!("reel")
+        .arg("preview")
+        .arg(&scenario_path)
+        .args(["--clip", "3", "--duration", "0.5", "--stdout"])
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("00:00:03.500"));
+    assert!(!out_mp4.exists());
+    let stream = dir.path().join("preview.nut");
+    std::fs::write(&stream, &preview.get_output().stdout).unwrap();
+    let info = probe_json(&stream);
+    assert_eq!(info["streams"][0]["codec_name"], "rawvideo");
+    assert_eq!(info["streams"][1]["codec_name"], "pcm_s16le");
+    assert_eq!(info["streams"][0]["width"], 640);
+
     // build
     cargo_bin_cmd!("reel")
         .args(["build", scenario_path.to_str().unwrap(), "--no-progress"])
@@ -417,4 +433,85 @@ fn offline_mode_does_not_fetch_missing_tools() {
         .arg(dir.path().join("show.toml"))
         .assert()
         .success();
+}
+
+#[test]
+fn preview_seeks_across_a_cut_without_touching_the_output() {
+    let dir = tempdir().unwrap();
+    let config = dir.path().join("show.toml");
+    let output = dir.path().join("existing.mp4");
+    std::fs::write(&output, b"keep this file").unwrap();
+    std::fs::write(
+        &config,
+        r##"
+version = 1
+[output]
+path = "existing.mp4"
+width = 160
+height = 90
+fps = 10
+[[clips]]
+type = "color"
+color = "#000000"
+duration = 120
+[[clips]]
+type = "color"
+color = "#ff0000"
+duration = 60
+[[clips]]
+type = "color"
+color = "#0000ff"
+duration = 10
+"##,
+    )
+    .unwrap();
+    let preview = cargo_bin_cmd!("reel")
+        .arg("preview")
+        .arg(&config)
+        .args(["--start", "02:59.5", "--duration", "1", "--stdout"])
+        .assert()
+        .success();
+    let stream = dir.path().join("test.nut");
+    std::fs::write(&stream, &preview.get_output().stdout).unwrap();
+    let frames = Command::new("ffmpeg")
+        .args(["-v", "error", "-i"])
+        .arg(&stream)
+        .args([
+            "-an",
+            "-vf",
+            "scale=1:1",
+            "-pix_fmt",
+            "rgb24",
+            "-f",
+            "rawvideo",
+            "-",
+        ])
+        .output()
+        .unwrap();
+    assert!(frames.status.success());
+    assert_eq!(frames.stdout.len(), 10 * 3);
+    for (i, pixel) in frames.stdout.chunks_exact(3).enumerate() {
+        assert!(if i < 5 {
+            pixel[0] > 200
+        } else {
+            pixel[2] > 200
+        });
+    }
+    for args in [["--clip", "4"], ["--start", "03:10"], ["--duration", "0"]] {
+        cargo_bin_cmd!("reel")
+            .arg("preview")
+            .arg(&config)
+            .args(args)
+            .assert()
+            .code(2);
+    }
+    cargo_bin_cmd!("reel")
+        .arg("preview")
+        .arg(&config)
+        .arg("--ffplay")
+        .arg(dir.path().join("missing-player"))
+        .assert()
+        .code(3)
+        .stderr(predicate::str::contains("cannot start"));
+    assert_eq!(std::fs::read(&output).unwrap(), b"keep this file");
 }

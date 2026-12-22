@@ -5,7 +5,9 @@ use std::process::ExitCode;
 use clap::Parser;
 use tracing_subscriber::EnvFilter;
 
-use reel::cli::{Cli, Command, InitArgs, JoinArgs, RenderOptions, ToolArgs, ValidateArgs};
+use reel::cli::{
+    Cli, Command, InitArgs, JoinArgs, PreviewArgs, RenderOptions, ToolArgs, ValidateArgs,
+};
 use reel::error::{ReelError, exit_code};
 use reel::ffmpeg::planner::FfmpegPlanner;
 use reel::ffmpeg::runner::{RunOptions, run_ffmpeg};
@@ -91,6 +93,7 @@ fn main() -> ExitCode {
             load_scenario(&args.scenario)
                 .and_then(|scenario| render(scenario, args.output.as_deref(), args.options))
         }
+        Command::Preview(args) => cmd_preview(args),
         Command::Join(args) => {
             init_logging(args.options.verbose);
             cmd_join(args)
@@ -171,6 +174,20 @@ fn cmd_validate(args: ValidateArgs) -> Result<(), ReelError> {
     print_timeline_summary(&timeline);
     println!("Scenario is valid.");
     Ok(())
+}
+
+fn cmd_preview(args: PreviewArgs) -> Result<(), ReelError> {
+    let scenario = load_scenario(&args.scenario)?;
+    let probe = resolve_tool_path(args.tools.ffprobe.as_deref(), "ffprobe")?;
+    // A preview never needs a writable output path, even if the file exists.
+    let timeline = resolve_timeline(
+        &scenario,
+        Some(Path::new("pipe:1")),
+        true,
+        &FfprobeProber::new(probe),
+    )?;
+    let ffmpeg = resolve_tool_path(args.tools.ffmpeg.as_deref(), "ffmpeg")?;
+    reel::ffmpeg::preview::play(timeline, &ffmpeg, &args)
 }
 
 fn cmd_join(args: JoinArgs) -> Result<(), ReelError> {

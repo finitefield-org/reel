@@ -22,7 +22,7 @@ pub struct RunOptions {
 
 static INTERRUPTED: OnceLock<Arc<AtomicBool>> = OnceLock::new();
 
-fn interrupted_flag() -> Arc<AtomicBool> {
+pub(super) fn interrupted_flag() -> Arc<AtomicBool> {
     INTERRUPTED
         .get_or_init(|| {
             let flag = Arc::new(AtomicBool::new(false));
@@ -94,6 +94,31 @@ impl Drop for TempOutputGuard {
     }
 }
 
+pub(super) fn filter_script(script: &str) -> Result<tempfile::TempPath, ReelError> {
+    let mut script_file = tempfile::Builder::new()
+        .prefix("reel-filter-")
+        .suffix(".txt")
+        .tempfile()
+        .map_err(|source| ReelError::Io {
+            context: "creating temporary filter script".to_string(),
+            source,
+        })?;
+    script_file
+        .write_all(script.as_bytes())
+        .map_err(|source| ReelError::Io {
+            context: "writing temporary filter script".to_string(),
+            source,
+        })?;
+    script_file.flush().map_err(|source| ReelError::Io {
+        context: "flushing temporary filter script".to_string(),
+        source,
+    })?;
+
+    // Close the writer before FFmpeg opens the script on Windows.
+    // TempPath keeps the file alive until the child exits.
+    Ok(script_file.into_temp_path())
+}
+
 pub fn run_ffmpeg(plan: &FfmpegPlan, options: &RunOptions) -> Result<(), ReelError> {
     if !plan.overwrite && plan.output_path.exists() {
         return Err(ReelError::OutputExists {
@@ -110,29 +135,7 @@ pub fn run_ffmpeg(plan: &FfmpegPlan, options: &RunOptions) -> Result<(), ReelErr
         })?;
     }
 
-    let mut script_file = tempfile::Builder::new()
-        .prefix("reel-filter-")
-        .suffix(".txt")
-        .tempfile()
-        .map_err(|source| ReelError::Io {
-            context: "creating temporary filter script".to_string(),
-            source,
-        })?;
-    script_file
-        .write_all(plan.filter_complex.as_bytes())
-        .map_err(|source| ReelError::Io {
-            context: "writing temporary filter script".to_string(),
-            source,
-        })?;
-    script_file.flush().map_err(|source| ReelError::Io {
-        context: "flushing temporary filter script".to_string(),
-        source,
-    })?;
-
-    // Close the writer before FFmpeg opens the script on Windows.
-    // TempPath keeps the file alive until the child exits.
-    let script_path = script_file.into_temp_path();
-
+    let script_path = filter_script(&plan.filter_complex)?;
     let temp_output = TempOutputGuard::new(&plan.output_path);
     let global_args = [
         "-progress".into(),

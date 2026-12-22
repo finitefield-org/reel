@@ -56,12 +56,9 @@ impl FfmpegPlan {
 pub struct FfmpegPlanner;
 
 impl FfmpegPlanner {
-    pub fn plan(
+    pub(super) fn inputs(
         timeline: &ResolvedTimeline,
-        executable: &Path,
-        filter_complex_flag: FilterComplexFlag,
-        overwrite: bool,
-    ) -> FfmpegPlan {
+    ) -> (Vec<OsString>, crate::ffmpeg::filter_graph::BuiltFilterGraph) {
         let mut input_args: Vec<OsString> = Vec::new();
         let mut clip_input_indices: Vec<Option<usize>> = Vec::with_capacity(timeline.clips.len());
         let mut next_input_idx: usize = 0;
@@ -121,6 +118,16 @@ impl FfmpegPlanner {
 
         let graph = build_filter_graph(timeline, &clip_input_indices, bgm_input_index);
 
+        (input_args, graph)
+    }
+
+    pub fn plan(
+        timeline: &ResolvedTimeline,
+        executable: &Path,
+        filter_complex_flag: FilterComplexFlag,
+        overwrite: bool,
+    ) -> FfmpegPlan {
+        let (input_args, graph) = Self::inputs(timeline);
         let mut output_args: Vec<OsString> = vec![
             OsString::from("-map"),
             OsString::from(&graph.video_label),

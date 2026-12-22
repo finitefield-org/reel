@@ -17,6 +17,8 @@ pub struct Cli {
 pub enum Command {
     /// Build a video from a scenario TOML file
     Build(BuildArgs),
+    /// Play a scenario with audio without writing the output file
+    Preview(PreviewArgs),
     /// Join video ranges in order, using seconds or HH:MM:SS.mmm
     Join(JoinArgs),
     /// Validate a scenario file and its referenced media without encoding
@@ -119,4 +121,34 @@ pub struct InitArgs {
     /// Overwrite the file if it already exists
     #[arg(long)]
     pub force: bool,
+}
+
+#[derive(Debug, clap::Args)]
+pub struct PreviewArgs {
+    /// Path to the TOML scenario file
+    #[arg(value_name = "SCENARIO")]
+    pub scenario: PathBuf,
+
+    /// Start on the assembled timeline (seconds or HH:MM:SS.mmm)
+    #[arg(long, conflicts_with = "clip")]
+    pub start: Option<crate::scenario::duration::DurationUs>,
+
+    /// Start at a clip number from validate, including its incoming transition
+    #[arg(long)]
+    pub clip: Option<std::num::NonZeroUsize>,
+
+    /// Stop after this much playback (seconds or HH:MM:SS.mmm)
+    #[arg(long)]
+    pub duration: Option<crate::scenario::duration::DurationUs>,
+
+    /// Use a specific ffplay executable
+    #[arg(long, value_name = "PATH", conflicts_with = "stdout")]
+    pub ffplay: Option<PathBuf>,
+
+    /// Send the NUT video/audio stream to stdout instead of launching ffplay
+    #[arg(long)]
+    pub stdout: bool,
+
+    #[command(flatten)]
+    pub tools: ToolArgs,
 }

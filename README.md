@@ -9,6 +9,7 @@ have different resolutions, frame rates, and audio formats.
 - [Build from source](#build-from-source) if you have a checkout or need a binary for your platform.
 - [Test your installation](#first-render-without-source-files) with a two-second video.
 - [Join video ranges](#join-video-ranges) for a one-off edit.
+- [Preview a scenario](#preview-a-scenario) to check edits before rendering.
 - [Write a scenario](#write-a-scenario) to save an edit, set the resolution, or add images and music.
 - [Command reference](#command-reference) and [troubleshooting](#troubleshooting) cover automation and common errors.
 
@@ -35,7 +36,7 @@ before installing it in the cache. It checks cached binaries again before use.
 The actual FFmpeg version varies by platform. The downloads are third-party
 builds with their own licenses. For newer builds, install FFmpeg on PATH.
 
-`doctor`, `build`, and `join` can fetch both tools, including during a dry run.
+`doctor`, `preview`, `build`, and `join` can fetch both tools, including during a dry run.
 `validate` only needs ffprobe. `init` and help commands require no download.
 No administrator privileges or system PATH changes are needed for the cache.
 
@@ -228,6 +229,54 @@ reel join --clip "Talk 1.mp4" 00:10 00:30 --clip "Talk 1.mp4" 01:00 01:15 -o hig
 
 Remove `--dry-run` to render. Use a scenario for a custom resolution,
 whole recordings, title cards, transitions, or background music.
+
+## Preview a scenario
+
+Run `reel preview show.toml` to watch the timeline with sound before
+exporting. Playback starts in an **ffplay** window. Press **Space** to
+pause or resume, **F** for full screen, and **Q** to quit. Closing the
+window also stops the preview.
+
+```sh
+reel validate show.toml
+reel preview show.toml
+reel preview show.toml --start 00:00:05 --duration 6
+reel preview show.toml --clip 2 --duration 15
+```
+
+- `--start` is a time on the assembled timeline. In the example below,
+  starting at five seconds plays the last two seconds of the title card
+  followed by the talk.
+- `--clip` uses the one-based clip numbers printed by `reel validate`.
+  It starts at the incoming transition, if any. Playback continues into
+  subsequent clips. Choose either `--clip` or `--start`.
+- `--duration` limits playback time. Omit it to play to the end.
+
+Preview uses the same clip ranges, image durations, scaling, transitions,
+fades, and audio mix as a build. It streams uncompressed video and PCM
+audio directly to the player. It never creates or replaces the configured
+output video. You can preview a scenario without an `output.path`.
+Encoding quality and file size can only be checked after rendering.
+
+The stream is forward-only. To jump to another point, quit and run the
+command with a new start time. With background music, starting late can
+take longer because reel processes earlier material to preserve loop and
+fade timing.
+
+### Preview player setup
+
+The automatic download provides ffmpeg and ffprobe only. Check for
+ffplay with `ffplay -version`. If needed, install an FFmpeg package that
+includes ffplay, add it to PATH, or specify the executable with
+`reel preview show.toml --ffplay "/path/to/ffplay"`. On Windows, use a
+path such as `--ffplay 'C:\Tools\ffmpeg\bin\ffplay.exe'`.
+
+For another player that accepts NUT on standard input, use a binary pipe.
+For example, with mpv in a POSIX shell, run the following command.
+
+```sh
+reel preview show.toml --stdout | mpv -
+```
 
 ## Write a scenario
 
@@ -426,6 +475,7 @@ To target a video bitrate instead, remove `crf` and set a value such as
 | `reel doctor` | Check FFmpeg, ffprobe, filters, and encoders. |
 | `reel init [PATH] [--join] [--force]` | Create a scenario template. |
 | `reel validate SCENARIO` | Probe inputs and print the timeline without encoding. |
+| `reel preview SCENARIO` | Play the timeline or a selected range without exporting. |
 | `reel build SCENARIO` | Render a TOML scenario. |
 | `reel join --clip FILE START END -o OUTPUT` | Render one or more ranges directly. |
 
@@ -438,7 +488,7 @@ Use `reel --help` or `reel build --help` for the installed version's options.
 | `--dry-run` | build, join | Print the timeline, filter graph, and FFmpeg command without encoding. |
 | `--no-progress` | build, join | Disable the interactive progress bar for scripts and logs. |
 | `-v, --verbose` | build, validate, join | Enable debug logging. |
-| `--ffmpeg PATH`, `--ffprobe PATH` | doctor, build, validate, join | Specify external tools. Validation uses only ffprobe. |
+| `--ffmpeg PATH`, `--ffprobe PATH` | doctor, build, preview, validate, join | Specify external tools. Validation uses only ffprobe. |
 
 The dry-run command uses a placeholder for the temporary filter script.
 It displays PowerShell quoting on Windows and shell quoting on macOS and

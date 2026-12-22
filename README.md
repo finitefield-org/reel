@@ -430,3 +430,10 @@ For scripts, exit codes are `0` for success, `1` for runtime errors, `2` for
 input errors, `3` for environment errors, and `130` for an interrupted render.
 
 See the [design document](docs/design.md) for implementation details in Japanese.
+
+## License
+
+Copyright 2026 [Finite Field, K.K.](https://finitefield.org/)
+
+reel is licensed under the [Apache License, Version 2.0](LICENSE).
+See [NOTICE](NOTICE) for attribution.

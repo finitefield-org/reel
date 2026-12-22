@@ -42,7 +42,10 @@ impl FfmpegPlan {
     /// Formats a human-readable shell-escaped command for `--dry-run` and verbose logging.
     pub fn display_command(&self) -> String {
         let script_placeholder = Path::new("<filter_script.txt>");
-        let mut parts = vec![shell_quote(&self.executable.to_string_lossy())];
+        let mut parts = Vec::new();
+        #[cfg(windows)]
+        parts.push("&".to_owned());
+        parts.push(shell_quote(&self.executable.to_string_lossy()));
         for arg in self.build_args(script_placeholder, &self.output_path, &[]) {
             parts.push(shell_quote(&arg.to_string_lossy()));
         }
@@ -174,10 +177,17 @@ impl FfmpegPlanner {
     }
 }
 
+#[cfg(windows)]
+fn shell_quote(s: &str) -> String {
+    // PowerShell literal strings use doubled apostrophes.
+    format!("'{}'", s.replace('\'', "''"))
+}
+
+#[cfg(not(windows))]
 fn shell_quote(s: &str) -> String {
     if !s.is_empty()
         && s.bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_./:=@+[]".contains(&b))
+            .all(|b| b.is_ascii_alphanumeric() || b"-_./:=@+".contains(&b))
     {
         s.to_string()
     } else {

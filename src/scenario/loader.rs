@@ -22,10 +22,13 @@ pub fn parse_scenario_str(
     source_path: &Path,
     base_dir: &Path,
 ) -> Result<Scenario, ReelError> {
-    let mut scenario: Scenario = toml::from_str(content).map_err(|err| ReelError::ScenarioParse {
-        path: source_path.to_path_buf(),
-        message: err.to_string(),
-    })?;
+    // Some Windows editors write a UTF-8 byte order mark.
+    let content = content.strip_prefix('\u{feff}').unwrap_or(content);
+    let mut scenario: Scenario =
+        toml::from_str(content).map_err(|err| ReelError::ScenarioParse {
+            path: source_path.to_path_buf(),
+            message: err.to_string(),
+        })?;
     resolve_relative_paths(&mut scenario, base_dir);
     Ok(scenario)
 }
@@ -66,7 +69,11 @@ mod tests {
 
     #[test]
     fn resolves_relative_paths_against_scenario_dir() {
-        let toml = r#"
+        let dir = tempfile::tempdir().unwrap();
+        let base = dir.path();
+        let external = base.join("external clip.mp4");
+        let toml = format!(
+            r#"
 version = 1
 
 [output]
@@ -79,23 +86,25 @@ duration = 3
 
 [[clips]]
 type = "video"
-path = "/abs/clip.mp4"
+path = '{}'
 duration = "5s"
 
 [bgm]
 path = "audio/bgm.mp3"
-"#;
-        let s = parse_scenario_str(toml, Path::new("/proj/s.toml"), Path::new("/proj")).unwrap();
-        assert_eq!(s.output.path.unwrap(), PathBuf::from("/proj/out/result.mp4"));
+"#,
+            external.display()
+        );
+        let s = parse_scenario_str(&toml, &base.join("s.toml"), base).unwrap();
+        assert_eq!(s.output.path.unwrap(), base.join("out/result.mp4"));
         match &s.clips[0] {
-            ClipConfig::Image(c) => assert_eq!(c.path, PathBuf::from("/proj/./img/open.png")),
+            ClipConfig::Image(c) => assert_eq!(c.path, base.join("./img/open.png")),
             _ => panic!("expected image"),
         }
         match &s.clips[1] {
-            ClipConfig::Video(c) => assert_eq!(c.path, PathBuf::from("/abs/clip.mp4")),
+            ClipConfig::Video(c) => assert_eq!(c.path, external),
             _ => panic!("expected video"),
         }
-        assert_eq!(s.bgm.unwrap().path, PathBuf::from("/proj/audio/bgm.mp3"));
+        assert_eq!(s.bgm.unwrap().path, base.join("audio/bgm.mp3"));
     }
 
     #[test]
@@ -129,7 +138,9 @@ path = "music.mp3"
             let s = parse_scenario_str(&toml, &dir.join("test.toml"), &dir).unwrap();
             let base = dir.join(root);
             assert!(matches!(&s.clips[0], ClipConfig::Video(c) if c.path == base.join("a.mp4")));
-            assert!(matches!(&s.clips[1], ClipConfig::Image(c) if c.path == base.join("titles/05.png")));
+            assert!(
+                matches!(&s.clips[1], ClipConfig::Image(c) if c.path == base.join("titles/05.png"))
+            );
             assert!(matches!(&s.clips[2], ClipConfig::Image(c) if c.path == external));
             assert_eq!(s.output.path.unwrap(), dir.join("out.mp4"));
             assert_eq!(s.bgm.unwrap().path, dir.join("music.mp3"));

@@ -346,30 +346,43 @@ fn join_seeks_and_concatenates_ranges_in_argument_order() {
 #[test]
 fn join_template_builds_relative_to_config_directory() {
     let dir = tempdir().unwrap();
-    let config = dir.path().join("project/join.toml");
+    let config = dir.path().join("動画 project/join.toml");
     cargo_bin_cmd!("reel")
         .args(["init", "--join"])
         .arg(&config)
         .assert()
         .success();
     let project = config.parent().unwrap();
+    let media = project.join("素材 files");
+    std::fs::create_dir(&media).unwrap();
     for name in ["video1.mp4", "video2.mp4"] {
         run_ffmpeg_gen(&[
             "-f",
             "lavfi",
             "-i",
             "color=s=160x90:r=30:d=16",
-            project.join(name).to_str().unwrap(),
+            media.join(name).to_str().unwrap(),
         ]);
     }
     let template = std::fs::read_to_string(&config).unwrap();
     std::fs::write(
         &config,
-        template.replace("[output]", "[output]\nwidth = 160\nheight = 90"),
+        format!(
+            "\u{feff}{}",
+            template.replace(
+                "[output]",
+                "media_root = '素材 files'\n[output]\nwidth = 160\nheight = 90"
+            )
+        ),
     )
     .unwrap();
     cargo_bin_cmd!("reel")
         .arg("build")
+        .arg(&config)
+        .assert()
+        .success();
+    cargo_bin_cmd!("reel")
+        .args(["build", "-y"])
         .arg(&config)
         .assert()
         .success();

@@ -129,6 +129,10 @@ pub fn run_ffmpeg(plan: &FfmpegPlan, options: &RunOptions) -> Result<(), ReelErr
         source,
     })?;
 
+    // Close the writer before FFmpeg opens the script on Windows.
+    // TempPath keeps the file alive until the child exits.
+    let script_path = script_file.into_temp_path();
+
     let temp_output = TempOutputGuard::new(&plan.output_path);
     let global_args = [
         "-progress".into(),
@@ -137,7 +141,7 @@ pub fn run_ffmpeg(plan: &FfmpegPlan, options: &RunOptions) -> Result<(), ReelErr
         "-loglevel".into(),
         if options.verbose { "info" } else { "error" }.into(),
     ];
-    let args = plan.build_args(script_file.path(), temp_output.path(), &global_args);
+    let args = plan.build_args(&script_path, temp_output.path(), &global_args);
 
     debug!(command = %plan.display_command(), "executing ffmpeg");
     debug!(filter_complex = %plan.filter_complex, "filter graph script");

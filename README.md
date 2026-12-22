@@ -1,12 +1,12 @@
 # reel
 
-TOML シナリオファイルから複数の動画・画像・単色クリップを結合し、macOS / Windows で再生しやすい MP4 動画を生成する Rust 製 CLI ツールです。
+TOML シナリオファイルから複数の動画・画像・単色クリップを結合し、Windows・Linux・macOS で MP4 動画を生成する Rust 製 CLI ツールです。
 
 設計の詳細は [docs/design.md](docs/design.md) を参照してください。
 
 ## 必要環境
 
-- Rust (Edition 2024)
+- ソースからビルドする場合は Rust 安定版（Edition 2024）
 - `ffmpeg` / `ffprobe` (`PATH` に配置されていること)
   - 必要エンコーダ: `libx264`, `aac`
   - フィルタグラフは FFmpeg バージョンを自動判定し、FFmpeg 7+ では `-/filter_complex`、FFmpeg 6 以下では `-filter_complex_script` を使用します。
@@ -14,8 +14,38 @@ TOML シナリオファイルから複数の動画・画像・単色クリップ
 ## ビルドとインストール
 
 ```bash
-cargo build --release
+cargo build --release --locked
+cargo install --path . --locked
 ```
+
+ビルド済みの実行ファイルを使う場合、Rust は不要です。FFmpeg と ffprobe は別途用意してください。
+
+### Windows（PowerShell）
+
+FFmpeg と ffprobe を PATH に追加し、PowerShell を開き直します。以下は `reel.exe` のあるフォルダから実行する例です。
+
+```powershell
+.\reel.exe doctor
+.\reel.exe validate 'D:\大会 動画\am.toml'
+.\reel.exe build 'D:\大会 動画\am.toml' -y
+```
+
+TOML は UTF-8 で保存してください。Windows のパスは `media_root = 'D:\大会 動画\am'` のように一重引用符で囲むか、`media_root = "D:/大会 動画/am"` と書けます。`--dry-run` のコマンド表示は PowerShell 用です。
+
+### Linux（Ubuntu / Debian）
+
+```bash
+sudo apt-get update
+sudo apt-get install -y ffmpeg
+chmod +x ./reel
+./reel doctor
+./reel validate /data/am.toml
+./reel build /data/am.toml -y
+```
+
+### 複数の OS で同じ設定を使う
+
+`am.toml` と同じ場所に素材フォルダ `am` を置き、`media_root = "./am"` と指定すると、ドライブ名やマウント先を変更しても同じ設定を使えます。クリップには `path = "titles/01.png"` のように相対パスを指定し、大文字・小文字を実際のファイル名に合わせてください。
 
 ## 開始・終了時間を指定して動画をつなぐ
 

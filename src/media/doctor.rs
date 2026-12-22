@@ -181,30 +181,28 @@ fn query_names(ffmpeg_path: &Path, args: &[&str]) -> HashSet<String> {
     let Ok(output) = Command::new(ffmpeg_path).args(args).output() else {
         return HashSet::new();
     };
-    let text = String::from_utf8_lossy(&output.stdout);
-    let mut names = HashSet::new();
-    let mut past_header = false;
-    for line in text.lines() {
-        let trimmed = line.trim();
-        if trimmed == "------" || trimmed.starts_with("------") {
-            past_header = true;
-            continue;
-        }
-        if !past_header {
-            continue;
-        }
-        let mut parts = trimmed.split_whitespace();
-        let _flags = parts.next();
-        if let Some(name) = parts.next() {
-            names.insert(name.to_string());
-        }
-    }
-    names
+    parse_component_names(&String::from_utf8_lossy(&output.stdout))
+}
+
+fn parse_component_names(text: &str) -> HashSet<String> {
+    // Older FFmpeg filter lists omit the divider after the flag legend.
+    text.lines()
+        .filter_map(|line| {
+            let mut fields = line.split_whitespace();
+            let flags = fields.next()?;
+            let name = fields.next()?;
+            (name != "=" && flags.bytes().all(|b| b == b'.' || b.is_ascii_uppercase()))
+                .then(|| name.to_owned())
+        })
+        .collect()
 }
 
 pub fn print_doctor_report(report: &DoctorReport) {
     print_tool_status("ffmpeg", &report.ffmpeg);
-    println!("  filter graph flag: {}", report.filter_complex_flag.as_str());
+    println!(
+        "  filter graph flag: {}",
+        report.filter_complex_flag.as_str()
+    );
     print_tool_status("ffprobe", &report.ffprobe);
 
     if report.missing_filters.is_empty() {
@@ -245,6 +243,20 @@ fn print_tool_status(label: &str, status: &ToolStatus) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_filters_and_encoders_with_or_without_a_divider() {
+        let filters = "Filters:\r\n T.. = Timeline support\r\n ... scale V->V Scale\r\n";
+        let encoders = "Encoders:\n V..... = Video\n ------\n V....D libx264 H.264\n";
+        assert_eq!(
+            parse_component_names(filters),
+            HashSet::from(["scale".into()])
+        );
+        assert_eq!(
+            parse_component_names(encoders),
+            HashSet::from(["libx264".into()])
+        );
+    }
 
     #[test]
     fn parses_major_version() {

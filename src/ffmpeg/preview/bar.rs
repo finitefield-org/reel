@@ -1,4 +1,4 @@
-//! Generate a narrow RGB strip for ffplay. No system fonts or drawtext required.
+//! Generate a narrow RGB strip for preview. No system fonts or drawtext required.
 use super::*;
 use std::io::Write;
 
@@ -57,12 +57,18 @@ impl Bar {
         let frames = (length.as_micros() as f64 * self.fps / 1e6).ceil() as u64;
         for n in 0..frames {
             let us = offset.as_micros() + (n as f64 * 1e6 / self.fps).round() as u64;
-            pipe.write_all(&self.frame(us.min(self.total)))?;
+            pipe.write_all(&self.frame(us.min(self.total), None))?;
         }
         Ok(())
     }
 
-    pub(super) fn frame(&self, us: u64) -> Vec<u8> {
+    pub(super) fn button(&self) -> sdl2::rect::Rect {
+        let s = self.scale as u32;
+        sdl2::rect::Rect::new((4 * s) as i32, (9 * s) as i32, 16 * s, 12 * s)
+    }
+
+    // External ffplay does not expose its pause state or button events.
+    pub(super) fn frame(&self, us: u64, paused: Option<bool>) -> Vec<u8> {
         let w = self.width;
         let s = self.scale;
         let mut pixels = PANEL.repeat(w * self.height());
@@ -86,13 +92,40 @@ impl Bar {
             let radius = (((3 * s).pow(2) as f64 - dy * dy).sqrt().round()) as usize;
             rect(head.saturating_sub(radius), 2 * s + y, 2 * radius, 1, WHITE);
         }
+        if let Some(paused) = paused {
+            let button = self.button();
+            let x = button.x() as usize;
+            let y = button.y() as usize;
+            let width = button.width() as usize;
+            let height = button.height() as usize;
+            let r = (3 * s) as f64;
+            for row in 0..height {
+                let edge = row.min(height - 1 - row) as f64 + 0.5;
+                let dy = (r - edge).max(0.);
+                let inset = (r - (r * r - dy * dy).sqrt()).round() as usize;
+                rect(x + inset, y + row, width - 2 * inset, 1, PLAYED);
+            }
+            if paused {
+                for row in 0..8 * s {
+                    let span = row.min(8 * s - 1 - row) + 1;
+                    rect(x + 6 * s, y + 2 * s + row, span * 3 / 2, 1, PANEL);
+                }
+            } else {
+                for dx in [5, 9] {
+                    rect(x + dx * s, y + 2 * s, 2 * s, 8 * s, PANEL);
+                }
+            }
+        }
         let clock = |us| {
             let t = us / 1_000_000;
             format!("{:02}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60)
         };
         let current = clock(us);
         let text = format!("{} / {}", current, clock(self.total));
-        let left = w.saturating_sub((6 * text.len() - 1) * s) / 2;
+        let mut left = w.saturating_sub((6 * text.len() - 1) * s) / 2;
+        if paused.is_some() {
+            left = left.max(22 * s);
+        }
         for (i, c) in text.bytes().enumerate() {
             let color = if i < current.len() {
                 WHITE
@@ -127,5 +160,36 @@ fn glyph(c: u8) -> [u8; 7] {
         b':' => [0, 4, 4, 0, 4, 4, 0],
         b'/' => [1, 1, 2, 4, 8, 16, 16],
         _ => [0; 7],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn play_and_pause_icons_change_only_inside_the_button() {
+        let bar = Bar {
+            width: 320,
+            scale: 1,
+            total: 10_000_000,
+            marks: vec![],
+            fps: 30.,
+        };
+        let playing = bar.frame(0, Some(false));
+        let paused = bar.frame(0, Some(true));
+        let external = bar.frame(0, None);
+        let center = (15 * 320 + 12) * 3;
+        assert_eq!(playing[center..center + 3], PLAYED);
+        assert_eq!(paused[center..center + 3], PANEL);
+        for (i, pixel) in external.chunks_exact(3).enumerate() {
+            if !bar
+                .button()
+                .contains_point(((i % 320) as i32, (i / 320) as i32))
+            {
+                assert_eq!(pixel, &playing[i * 3..i * 3 + 3]);
+                assert_eq!(pixel, &paused[i * 3..i * 3 + 3]);
+            }
+        }
     }
 }

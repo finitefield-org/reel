@@ -238,7 +238,7 @@ whole recordings, title cards, transitions, or background music.
 ## Preview a scenario
 
 Run `reel preview show.toml` to watch the timeline with sound before
-exporting. Playback starts in the built-in player. Press **Space** to
+exporting. Playback starts in the built-in player. Click **Ⅱ** or **▶** below the left end of the seek bar or press **Space** to
 pause or resume, **F** for full screen, and **Q** to quit. Closing the
 window also stops the preview.
 

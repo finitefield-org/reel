@@ -697,7 +697,18 @@ duration = 32
             })
             .unwrap();
         std::thread::sleep(Duration::from_millis(300));
-        sender.push_event(pause()).unwrap();
+        // Resume with the button below the seek track, not another seek.
+        sender
+            .push_event(Event::MouseButtonDown {
+                timestamp: 0,
+                window_id: 1,
+                which: 0,
+                mouse_btn: MouseButton::Left,
+                clicks: 1,
+                x: 12,
+                y: 195,
+            })
+            .unwrap();
     });
     let now = std::time::Instant::now();
     reel::ffmpeg::preview::play(timeline, &resolve_tool_path(None, "ffmpeg").unwrap(), &args)

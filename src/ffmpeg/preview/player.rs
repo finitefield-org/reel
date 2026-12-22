@@ -175,23 +175,32 @@ pub(super) fn play(
                 return Err(ReelError::Interrupted);
             }
             for event in events.poll_iter() {
+                let button_clicked = matches!(event, Event::MouseButtonDown {
+                    mouse_btn: MouseButton::Left, x, y, ..
+                } if bar.button().contains_point((x, y.saturating_sub(h as i32))));
+                if button_clicked
+                    || matches!(
+                        event,
+                        Event::KeyDown {
+                            keycode: Some(Keycode::Space),
+                            repeat: false,
+                            ..
+                        }
+                    )
+                {
+                    paused = !paused;
+                    if paused {
+                        audio.pause();
+                    }
+                    redraw = true;
+                    continue;
+                }
                 let jump = match event {
                     Event::Quit { .. }
                     | Event::KeyDown {
                         keycode: Some(Keycode::Q | Keycode::Escape),
                         ..
                     } => return Ok(()),
-                    Event::KeyDown {
-                        keycode: Some(Keycode::Space),
-                        repeat: false,
-                        ..
-                    } => {
-                        paused = !paused;
-                        if paused {
-                            audio.pause();
-                        }
-                        None
-                    }
                     Event::KeyDown {
                         keycode: Some(Keycode::F),
                         repeat: false,
@@ -273,7 +282,7 @@ pub(super) fn play(
                         .map_err(display_error)?;
                 }
                 strip
-                    .update(None, &bar.frame(position), 3 * w as usize)
+                    .update(None, &bar.frame(position, Some(paused)), 3 * w as usize)
                     .map_err(display_error)?;
                 canvas
                     .copy(&strip, None, Rect::new(0, h as i32, w, b))

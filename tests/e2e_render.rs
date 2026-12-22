@@ -394,3 +394,27 @@ fn join_template_builds_relative_to_config_directory() {
         .unwrap();
     assert!((duration - 16.0).abs() < 0.05);
 }
+
+#[test]
+fn offline_mode_does_not_fetch_missing_tools() {
+    let dir = tempdir().unwrap();
+    let cache = dir.path().join("cache");
+    cargo_bin_cmd!("reel")
+        .env("PATH", dir.path())
+        .env("REEL_CACHE_DIR", &cache)
+        .env("REEL_OFFLINE", "1")
+        .arg("doctor")
+        .assert()
+        .code(3)
+        .stderr(
+            predicate::str::contains("REEL_OFFLINE")
+                .or(predicate::str::contains("no automatic download")),
+        );
+    cargo_bin_cmd!("reel")
+        .env("PATH", dir.path())
+        .env("REEL_OFFLINE", "1")
+        .arg("init")
+        .arg(dir.path().join("show.toml"))
+        .assert()
+        .success();
+}

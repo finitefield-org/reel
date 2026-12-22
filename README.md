@@ -14,26 +14,60 @@ have different resolutions, frame rates, and audio formats.
 
 ## Install reel
 
-You need **reel**, **ffmpeg**, and **ffprobe**. The last two programs normally
-come in the same FFmpeg package. Choose a build with the `libx264` video
-encoder and the `aac` audio encoder. Rust is only needed to compile reel.
+Install the reel binary and run `reel doctor`. On Windows x64, macOS
+(Apple Silicon and Intel), and Linux (ARM64 and x64), reel automatically
+downloads missing **ffmpeg** and **ffprobe** executables on first use.
+Rust is only needed to compile reel.
+
+### Automatic FFmpeg setup
+
+For each required program, reel checks the following locations in order.
+
+1. An explicit `--ffmpeg` or `--ffprobe` path. An invalid override is reported
+   as an error and is never silently replaced.
+2. An executable on PATH.
+3. A verified copy in the current user's cache.
+
+If a required tool is missing, reel downloads it over HTTPS from the
+[ffmpeg-static b6.1.1 release](https://github.com/eugeneware/ffmpeg-static/releases/tag/b6.1.1)
+and checks its SHA-256 against the [pinned checksums](src/media/b6.1.1.sha256)
+before installing it in the cache. It checks cached binaries again before use.
+The actual FFmpeg version varies by platform. The downloads are third-party
+builds with their own licenses. For newer builds, install FFmpeg on PATH.
+
+`doctor`, `build`, and `join` can fetch both tools, including during a dry run.
+`validate` only needs ffprobe. `init` and help commands require no download.
+No administrator privileges or system PATH changes are needed for the cache.
+
+| OS | Default cache directory |
+| --- | --- |
+| Windows | `%LOCALAPPDATA%\reel` |
+| macOS | `~/Library/Caches/reel` |
+| Linux | `$XDG_CACHE_HOME/reel` or `~/.cache/reel` |
+
+Set `REEL_CACHE_DIR` to choose a writable cache directory. Run `reel doctor`
+once while online to prepare both tools for offline use. Set `REEL_OFFLINE=1`
+to prevent downloads. Unset the variable to allow them again.
+On other platforms, install both tools manually with the `libx264` and `aac`
+encoders. The commands below for installing FFmpeg are optional on supported
+platforms.
 
 If you have a prebuilt archive, choose the one for your OS and CPU, then
 extract it. The [platform workflow](.github/workflows/platforms.yml) also
 uploads binaries as artifacts after successful builds. If you do not have
-a binary, install FFmpeg below and continue to [Build from source](#build-from-source).
+a binary, continue to [Build from source](#build-from-source).
 
 ### Windows (PowerShell)
 
-1. Install FFmpeg. If you use Chocolatey, run `choco install ffmpeg -y` in
+1. Optional manual FFmpeg setup. If you use Chocolatey, run `choco install ffmpeg -y` in
    an administrator PowerShell window. For a manual installation, add the
    folder containing `ffmpeg.exe` and `ffprobe.exe` to your user `Path`.
 2. Put `reel.exe` in a permanent folder such as `C:\Tools\reel`. Add that
    folder to your user `Path` to run `reel` from any directory.
-3. Open a new PowerShell window and check all three programs.
+3. Open a new PowerShell window and check reel and its dependencies.
 
 ```powershell
-Get-Command reel, ffmpeg, ffprobe
+Get-Command reel
 reel doctor
 ```
 
@@ -48,11 +82,11 @@ there and use `.\reel.exe` in place of `reel` throughout this guide.
 
 ### macOS
 
-Install FFmpeg with Homebrew, then run these commands in the directory
+Run these commands in the directory
 containing the extracted `reel` binary.
 
 ```sh
-brew install ffmpeg
+# Optional manual installation: brew install ffmpeg
 mkdir -p "$HOME/.local/bin"
 install -m 755 ./reel "$HOME/.local/bin/reel"
 export PATH="$HOME/.local/bin:$PATH"
@@ -64,13 +98,12 @@ To keep this directory on your PATH in future zsh sessions, add the
 
 ### Linux (Debian or Ubuntu)
 
-Install FFmpeg and extract the archive for your CPU. Use the x64 archive
+Extract the archive for your CPU. Use the x64 archive
 for `x86_64` or the ARM64 archive for `aarch64`. Run `uname -m` to check.
 The example assumes the x64 archive is in the current directory.
 
 ```sh
-sudo apt-get update
-sudo apt-get install -y ffmpeg
+# Optional manual installation: sudo apt-get update && sudo apt-get install -y ffmpeg
 tar -xzf reel-linux-x64.tar.gz
 mkdir -p "$HOME/.local/bin"
 install -m 755 ./reel "$HOME/.local/bin/reel"
@@ -79,8 +112,7 @@ reel doctor
 ```
 
 Add the `export PATH` line to `~/.profile` if your login shell does not
-already include that directory. On other distributions, install FFmpeg
-with your package manager and check the available encoders with `reel doctor`.
+already include that directory.
 
 ### Check the installation
 
@@ -169,6 +201,7 @@ duration = 2
 ```sh
 reel validate test.toml
 reel build test.toml
+# Optional if ffprobe is on PATH
 ffprobe -v error -show_entries stream=codec_name,width,height,duration test.mp4
 ```
 
@@ -416,6 +449,7 @@ Linux. Use `reel build` to create the script and run the render.
 | Symptom | What to check |
 | --- | --- |
 | Command not found | Reopen your terminal after changing PATH. Try `./reel` or `.\reel.exe` from the binary directory. |
+| Automatic download fails | Check network access to GitHub, cache permissions, and `REEL_OFFLINE`. You can also install FFmpeg manually or pass explicit tool paths. |
 | Missing encoder or filter | Run `reel doctor` and check which FFmpeg executable it uses. Install a build with the missing component. |
 | File not found | Check `media_root`, filename case, and the directory containing the scenario. Run `reel validate` again. |
 | Invalid clip range | Check that `end` is a source timestamp and that the excerpt fits within the file. |

@@ -11,6 +11,7 @@ use reel::ffmpeg::planner::FfmpegPlanner;
 use reel::ffmpeg::runner::{RunOptions, run_ffmpeg};
 use reel::media::doctor::{detect_filter_complex_flag, print_doctor_report, run_doctor};
 use reel::media::probe::FfprobeProber;
+use reel::media::tools::resolve_tool_path;
 use reel::scenario::loader::load_scenario;
 use reel::scenario::schema::{ClipConfig, SUPPORTED_SCHEMA_VERSION, Scenario, VideoClipConfig};
 use reel::timeline::model::ResolvedTimeline;
@@ -148,8 +149,8 @@ fn cmd_init(args: InitArgs) -> Result<(), ReelError> {
 }
 
 fn cmd_doctor(args: ToolArgs) -> Result<(), ReelError> {
-    let ffmpeg = resolve_tool_path(args.ffmpeg.as_deref(), "ffmpeg");
-    let ffprobe = resolve_tool_path(args.ffprobe.as_deref(), "ffprobe");
+    let ffmpeg = resolve_tool_path(args.ffmpeg.as_deref(), "ffmpeg")?;
+    let ffprobe = resolve_tool_path(args.ffprobe.as_deref(), "ffprobe")?;
     let report = run_doctor(&ffmpeg, &ffprobe);
     print_doctor_report(&report);
     if report.is_healthy() {
@@ -162,9 +163,8 @@ fn cmd_doctor(args: ToolArgs) -> Result<(), ReelError> {
 }
 
 fn cmd_validate(args: ValidateArgs) -> Result<(), ReelError> {
-    let ffprobe = resolve_tool_path(args.tools.ffprobe.as_deref(), "ffprobe");
-
     let scenario = load_scenario(&args.scenario)?;
+    let ffprobe = resolve_tool_path(args.tools.ffprobe.as_deref(), "ffprobe")?;
     let prober = FfprobeProber::new(ffprobe);
     // Validation should not fail just because the target output file already exists.
     let timeline = resolve_timeline(&scenario, args.output.as_deref(), true, &prober)?;
@@ -209,8 +209,8 @@ fn cmd_join(args: JoinArgs) -> Result<(), ReelError> {
 }
 
 fn render(scenario: Scenario, output: Option<&Path>, args: RenderOptions) -> Result<(), ReelError> {
-    let ffmpeg = resolve_tool_path(args.tools.ffmpeg.as_deref(), "ffmpeg");
-    let ffprobe = resolve_tool_path(args.tools.ffprobe.as_deref(), "ffprobe");
+    let ffmpeg = resolve_tool_path(args.tools.ffmpeg.as_deref(), "ffmpeg")?;
+    let ffprobe = resolve_tool_path(args.tools.ffprobe.as_deref(), "ffprobe")?;
 
     let prober = FfprobeProber::new(ffprobe);
     let allow_existing = args.overwrite || args.dry_run;
@@ -240,12 +240,6 @@ fn render(scenario: Scenario, output: Option<&Path>, args: RenderOptions) -> Res
 
     println!("Done: {}", timeline.output.path.display());
     Ok(())
-}
-
-fn resolve_tool_path(explicit: Option<&Path>, default_name: &str) -> std::path::PathBuf {
-    explicit
-        .map(std::path::Path::to_path_buf)
-        .unwrap_or_else(|| std::path::PathBuf::from(default_name))
 }
 
 fn print_timeline_summary(timeline: &ResolvedTimeline) {

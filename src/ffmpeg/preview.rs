@@ -8,6 +8,7 @@ use std::time::Duration;
 use crate::cli::PreviewArgs;
 use crate::error::ReelError;
 use crate::media::doctor::detect_filter_complex_flag;
+use crate::media::tools::resolve_tool_path;
 use crate::scenario::duration::DurationUs;
 use crate::timeline::model::{ResolvedClipSource, ResolvedTimeline};
 
@@ -110,6 +111,11 @@ pub fn play(
             "pipe --stdout to a media player or omit it to use ffplay",
         ));
     }
+    let player_path = if args.stdout {
+        None
+    } else {
+        Some(resolve_tool_path(args.ffplay.as_deref(), "ffplay")?)
+    };
     let available = timeline.total_duration.saturating_sub(start);
     let duration = args.duration.unwrap_or(available).min(available);
     let skip = seek(&mut timeline, start);
@@ -149,16 +155,16 @@ pub fn play(
             "nut",
             "pipe:1",
         ]);
-    if !args.stdout {
+    if player_path.is_some() {
         command.stdout(Stdio::piped());
     }
     let mut producer = Running(command.spawn().map_err(process_error)?);
     // Retain the read end until the player stops. A normal early quit then
     // blocks the writer until cleanup instead of reporting a broken pipe.
     let mut player_command;
-    let mut player = if let Some(pipe) = producer.0.stdout.take() {
-        let path = args.ffplay.as_deref().unwrap_or(Path::new("ffplay"));
-        player_command = Command::new(path);
+    let mut player = if let Some(path) = player_path {
+        let pipe = producer.0.stdout.take().expect("piped preview stream");
+        player_command = Command::new(&path);
         let child = player_command
             .args([
                 "-hide_banner",

@@ -515,3 +515,41 @@ duration = 10
         .stderr(predicate::str::contains("cannot start"));
     assert_eq!(std::fs::read(&output).unwrap(), b"keep this file");
 }
+
+#[test]
+fn preview_only_requires_a_player_for_windowed_playback() {
+    use reel::media::tools::resolve_tool_path;
+    let dir = tempdir().unwrap();
+    let config = dir.path().join("preview.toml");
+    std::fs::write(
+        &config,
+        r##"
+version = 1
+[output]
+width = 160
+height = 90
+[[clips]]
+type = "color"
+color = "#123456"
+duration = 0.2
+"##,
+    )
+    .unwrap();
+    let mut cmd = cargo_bin_cmd!("reel");
+    cmd.env("PATH", dir.path())
+        .env("REEL_CACHE_DIR", dir.path().join("cache"))
+        .env("REEL_OFFLINE", "1")
+        .arg("preview")
+        .arg(config)
+        .arg("--ffmpeg")
+        .arg(resolve_tool_path(None, "ffmpeg").unwrap())
+        .arg("--ffprobe")
+        .arg(resolve_tool_path(None, "ffprobe").unwrap());
+    cmd.assert()
+        .code(3)
+        .stderr(predicate::str::contains("ffplay"));
+    cmd.arg("--stdout")
+        .assert()
+        .success()
+        .stderr(predicate::str::contains("ffplay").not());
+}

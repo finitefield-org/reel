@@ -12,6 +12,11 @@ use crate::error::ReelError;
 
 const RELEASE: &str = "b6.1.1";
 const CHECKSUMS: &str = include_str!("b6.1.1.sha256");
+#[cfg(not(target_os = "linux"))]
+const PLAYER_RELEASE: &str = "9.1";
+#[cfg(target_os = "linux")]
+const PLAYER_RELEASE: &str = "autobuild-2026-11-30-12-45";
+const PLAYER_CHECKSUMS: &str = include_str!("ffplay.sha256");
 const MAX_BYTES: u64 = 256 * 1024 * 1024;
 
 pub fn resolve_tool_path(explicit: Option<&Path>, name: &str) -> Result<PathBuf, ReelError> {
@@ -27,26 +32,26 @@ pub fn resolve_tool_path(explicit: Option<&Path>, name: &str) -> Result<PathBuf,
         return Ok(path);
     }
 
-    let platform = match (env::consts::OS, env::consts::ARCH) {
-        ("macos", "aarch64") => "darwin-arm64",
-        ("macos", "x86_64") => "darwin-x64",
-        ("linux", "aarch64") => "linux-arm64",
-        ("linux", "x86_64") => "linux-x64",
-        ("windows", "x86_64") => "win32-x64",
+    let (tools_platform, player_platform) = match (env::consts::OS, env::consts::ARCH) {
+        ("macos", "aarch64") => ("darwin-arm64", "osx-arm64"),
+        ("macos", "x86_64") => ("darwin-x64", "osx-x64"),
+        ("linux", "aarch64") => ("linux-arm64", "linux-arm64"),
+        ("linux", "x86_64") => ("linux-x64", "linux-x64"),
+        ("windows", "x86_64") => ("win32-x64", "windows-x64"),
         _ => {
             return Err(ReelError::Environment(format!(
                 "no automatic download for this platform; install {name} or pass --{name} PATH"
             )));
         }
     };
+    let (release, platform, checksums) = if name == "ffplay" {
+        (PLAYER_RELEASE, player_platform, PLAYER_CHECKSUMS)
+    } else {
+        (RELEASE, tools_platform, CHECKSUMS)
+    };
     let asset = format!("{name}-{platform}");
-    let digest = CHECKSUMS
-        .lines()
-        .find_map(|line| {
-            let (hash, file) = line.split_once("  ")?;
-            (file == asset).then_some(hash)
-        })
-        .ok_or_else(|| ReelError::Environment(format!("missing checksum for {asset}")))?;
+    let digest =
+        checksum(checksums, &asset).map_err(|err| ReelError::Environment(err.to_string()))?;
     let cache = env::var_os("REEL_CACHE_DIR")
         .filter(|path| !path.is_empty())
         .map(PathBuf::from)
@@ -54,27 +59,33 @@ pub fn resolve_tool_path(explicit: Option<&Path>, name: &str) -> Result<PathBuf,
         .ok_or_else(|| {
             ReelError::Environment("set REEL_CACHE_DIR or install FFmpeg on PATH".into())
         })?;
-    let path = cache.join(RELEASE).join(platform).join(filename);
-    ensure_cached(&path, digest, || {
+    let dir = cache.join(release).join(platform);
+    let path = dir.join(&filename);
+    ensure_cached(&path, digest, |dest| {
         if env::var_os("REEL_OFFLINE").is_some() {
             return Err(io::Error::other("download disabled by REEL_OFFLINE"));
         }
-        let url = format!(
-            "https://github.com/eugeneware/ffmpeg-static/releases/download/{RELEASE}/{asset}"
-        );
         eprintln!(
-            "Downloading {asset} ({RELEASE}) from GitHub to {}",
+            "Downloading {asset} ({release}) from GitHub to {}",
             path.display()
         );
-        let response = ureq::get(&url)
-            .config()
-            .https_only(true)
-            .timeout_connect(Some(Duration::from_secs(30)))
-            .timeout_global(Some(Duration::from_secs(600)))
-            .build()
-            .call()
-            .map_err(io::Error::other)?;
-        Ok(response.into_body().into_reader())
+        if name == "ffplay" {
+            let (archive, url) = player_archive(platform);
+            let expected = checksum(checksums, &archive)?;
+            let mut package = NamedTempFile::new_in(&dir)?;
+            copy_limited(download(&url)?, package.as_file_mut())?;
+            if !matches_digest(package.path(), expected)? {
+                return Err(io::Error::other(
+                    "ffplay archive failed SHA-256 verification",
+                ));
+            }
+            extract_player(package.as_file_mut(), &filename, dest)
+        } else {
+            let url = format!(
+                "https://github.com/eugeneware/ffmpeg-static/releases/download/{release}/{asset}"
+            );
+            copy_limited(download(&url)?, dest)
+        }
     })
     .map_err(|err| {
         ReelError::Environment(format!(
@@ -82,6 +93,78 @@ pub fn resolve_tool_path(explicit: Option<&Path>, name: &str) -> Result<PathBuf,
         ))
     })?;
     Ok(path)
+}
+
+fn checksum<'a>(list: &'a str, asset: &str) -> io::Result<&'a str> {
+    list.lines()
+        .find_map(|line| {
+            let (hash, file) = line.split_once("  ")?;
+            (file == asset).then_some(hash)
+        })
+        .ok_or_else(|| io::Error::other(format!("missing checksum for {asset}")))
+}
+
+fn download(url: &str) -> io::Result<impl Read> {
+    let response = ureq::get(url)
+        .config()
+        .https_only(true)
+        .timeout_connect(Some(Duration::from_secs(30)))
+        .timeout_global(Some(Duration::from_secs(600)))
+        .build()
+        .call()
+        .map_err(io::Error::other)?;
+    Ok(response.into_body().into_reader())
+}
+
+fn copy_limited(input: impl Read, dest: &mut File) -> io::Result<()> {
+    if io::copy(&mut input.take(MAX_BYTES + 1), dest)? > MAX_BYTES {
+        return Err(io::Error::other("tool download exceeds size limit"));
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn player_archive(platform: &str) -> (String, String) {
+    let arch = if platform == "linux-arm64" {
+        "linuxarm64"
+    } else {
+        "linux64"
+    };
+    let name = format!("ffmpeg-n8.1.3-1018-g945159fc5b-{arch}-lgpl-8.1.tar.xz");
+    let url =
+        format!("https://github.com/BtbN/FFmpeg-Builds/releases/download/{PLAYER_RELEASE}/{name}");
+    (name, url)
+}
+
+#[cfg(target_os = "linux")]
+fn extract_player(archive: &mut File, filename: &str, dest: &mut File) -> io::Result<()> {
+    use std::io::Seek;
+    archive.rewind()?;
+    let reader = lzma_rust2::XzReader::new(io::BufReader::new(archive), false);
+    for entry in tar::Archive::new(reader).entries()? {
+        let entry = entry?;
+        if entry.header().entry_type().is_file()
+            && entry.path()?.ends_with(Path::new("bin").join(filename))
+        {
+            return copy_limited(entry, dest);
+        }
+    }
+    Err(io::Error::other("ffplay missing from archive"))
+}
+
+#[cfg(not(target_os = "linux"))]
+fn player_archive(platform: &str) -> (String, String) {
+    let name = format!("ffmpeg-{platform}.zip");
+    let url =
+        format!("https://github.com/Tyrrrz/FFmpegBin/releases/download/{PLAYER_RELEASE}/{name}");
+    (name, url)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn extract_player(archive: &mut File, filename: &str, dest: &mut File) -> io::Result<()> {
+    // Only read the expected entry. Never use archive paths as destinations.
+    let mut zip = zip::ZipArchive::new(archive)?;
+    copy_limited(zip.by_name(filename)?, dest)
 }
 
 fn executable(path: &Path) -> bool {
@@ -104,10 +187,10 @@ fn matches_digest(path: &Path, expected: &str) -> io::Result<bool> {
     Ok(format!("{:x}", hash.finalize()) == expected)
 }
 
-fn ensure_cached<R: Read>(
+fn ensure_cached(
     path: &Path,
     expected: &str,
-    fetch: impl FnOnce() -> io::Result<R>,
+    fetch: impl FnOnce(&mut File) -> io::Result<()>,
 ) -> io::Result<()> {
     let dir = path
         .parent()
@@ -123,9 +206,9 @@ fn ensure_cached<R: Read>(
     if executable(path) && matches_digest(path, expected)? {
         return Ok(());
     }
-    let mut input = fetch()?.take(MAX_BYTES + 1);
     let mut temp = NamedTempFile::new_in(dir)?;
-    if io::copy(&mut input, &mut temp)? > MAX_BYTES || !matches_digest(temp.path(), expected)? {
+    fetch(temp.as_file_mut())?;
+    if !matches_digest(temp.path(), expected)? {
         return Err(io::Error::other("download failed SHA-256 verification"));
     }
     #[cfg(unix)]
@@ -149,20 +232,67 @@ mod tests {
         let bytes = b"test tool".as_slice();
         let hash = format!("{:x}", Sha256::digest(bytes));
 
-        let err = ensure_cached(&path, &hash, || Ok(&b"bad"[..])).unwrap_err();
+        let err = ensure_cached(&path, &hash, |f| copy_limited(&b"bad"[..], f)).unwrap_err();
         assert!(err.to_string().contains("SHA-256"));
         assert!(!path.exists());
 
-        ensure_cached(&path, &hash, || Ok(bytes)).unwrap();
+        ensure_cached(&path, &hash, |f| copy_limited(bytes, f)).unwrap();
         assert!(executable(&path));
-        ensure_cached(&path, &hash, || -> io::Result<&[u8]> {
-            panic!("cache hit must not download")
-        })
-        .unwrap();
+        ensure_cached(&path, &hash, |_| panic!("cache hit must not download")).unwrap();
 
         fs::write(&path, "corrupted").unwrap();
-        ensure_cached(&path, &hash, || Ok(bytes)).unwrap();
+        ensure_cached(&path, &hash, |f| copy_limited(bytes, f)).unwrap();
         assert_eq!(fs::read(path).unwrap(), bytes);
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    #[test]
+    fn player_zip_installs_only_the_named_executable() {
+        use std::io::Write;
+        use zip::write::SimpleFileOptions;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut archive = tempfile::tempfile().unwrap();
+        let mut zip = zip::ZipWriter::new(&mut archive);
+        for name in ["ffmpeg", "ffplay", "ffplay.exe"] {
+            zip.start_file(name, SimpleFileOptions::default()).unwrap();
+            zip.write_all(name.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+        for name in ["ffplay", "ffplay.exe"] {
+            let path = dir.path().join(name);
+            let hash = format!("{:x}", Sha256::digest(name.as_bytes()));
+            ensure_cached(&path, &hash, |out| extract_player(&mut archive, name, out)).unwrap();
+            assert_eq!(fs::read_to_string(&path).unwrap(), name);
+        }
+        assert!(!dir.path().join("ffmpeg").exists());
+        let missing = dir.path().join("missing");
+        assert!(
+            ensure_cached(&missing, "", |out| extract_player(
+                &mut archive,
+                "missing",
+                out
+            ))
+            .is_err()
+        );
+        assert!(!missing.exists());
+    }
+
+    #[test]
+    fn player_release_has_archive_and_binary_checksums() {
+        #[cfg(target_os = "linux")]
+        let platforms = ["linux-x64", "linux-arm64"];
+        #[cfg(not(target_os = "linux"))]
+        let platforms = ["osx-arm64", "osx-x64", "windows-x64"];
+        for platform in platforms {
+            let (archive, url) = player_archive(platform);
+            assert!(url.ends_with(&archive));
+            for asset in [archive, format!("ffplay-{platform}")] {
+                let digest = checksum(PLAYER_CHECKSUMS, &asset).unwrap();
+                assert_eq!(digest.len(), 64);
+                assert!(digest.bytes().all(|b| b.is_ascii_hexdigit()));
+            }
+        }
     }
 
     #[test]

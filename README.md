@@ -17,26 +17,27 @@ have different resolutions, frame rates, and audio formats.
 
 Install the reel binary and run `reel doctor`. On Windows x64, macOS
 (Apple Silicon and Intel), and Linux (ARM64 and x64), reel automatically
-downloads missing **ffmpeg** and **ffprobe** executables on first use.
+downloads missing **ffmpeg**, **ffprobe**, and **ffplay** executables as needed.
 Rust is only needed to compile reel.
 
 ### Automatic FFmpeg setup
 
 For each required program, reel checks the following locations in order.
 
-1. An explicit `--ffmpeg` or `--ffprobe` path. An invalid override is reported
+1. An explicit `--ffmpeg`, `--ffprobe`, or `--ffplay` path. An invalid override is reported
    as an error and is never silently replaced.
 2. An executable on PATH.
 3. A verified copy in the current user's cache.
 
-If a required tool is missing, reel downloads it over HTTPS from the
+For ffmpeg and ffprobe, reel downloads missing executables over HTTPS from the
 [ffmpeg-static b6.1.1 release](https://github.com/eugeneware/ffmpeg-static/releases/tag/b6.1.1)
-and checks its SHA-256 against the [pinned checksums](src/media/b6.1.1.sha256)
+and checks each SHA-256 against the [pinned checksums](src/media/b6.1.1.sha256)
 before installing it in the cache. It checks cached binaries again before use.
 The actual FFmpeg version varies by platform. The downloads are third-party
 builds with their own licenses. For newer builds, install FFmpeg on PATH.
 
-`doctor`, `preview`, `build`, and `join` can fetch both tools, including during a dry run.
+`doctor`, `preview`, `build`, and `join` can fetch ffmpeg and ffprobe, including during a dry run.
+Only windowed `preview` requests ffplay. See [preview player setup](#preview-player-setup).
 `validate` only needs ffprobe. `init` and help commands require no download.
 No administrator privileges or system PATH changes are needed for the cache.
 
@@ -47,10 +48,12 @@ No administrator privileges or system PATH changes are needed for the cache.
 | Linux | `$XDG_CACHE_HOME/reel` or `~/.cache/reel` |
 
 Set `REEL_CACHE_DIR` to choose a writable cache directory. Run `reel doctor`
-once while online to prepare both tools for offline use. Set `REEL_OFFLINE=1`
+once while online to prepare ffmpeg and ffprobe. To cache ffplay as well,
+run a short preview such as `reel preview show.toml --duration 1` while online.
+Set `REEL_OFFLINE=1`
 to prevent downloads. Unset the variable to allow them again.
-On other platforms, install both tools manually with the `libx264` and `aac`
-encoders. The commands below for installing FFmpeg are optional on supported
+On other platforms, install FFmpeg manually with the `libx264` and `aac`
+encoders and include ffplay for windowed previews. The commands below for installing FFmpeg are optional on supported
 platforms.
 
 If you have a prebuilt archive, choose the one for your OS and CPU, then
@@ -265,12 +268,26 @@ fade timing.
 
 ### Preview player setup
 
-The automatic download provides ffmpeg and ffprobe only. Check for
-ffplay with `ffplay -version`. If needed, install an FFmpeg package that
-includes ffplay, add it to PATH, or specify the executable with
+If ffplay is missing from PATH, the first windowed preview downloads the
+player archive for your platform.
+
+| Platform | Download | Approximate size |
+| --- | --- | --- |
+| macOS and Windows | [FFmpegBin 9.1](https://github.com/Tyrrrz/FFmpegBin/releases/tag/9.1) | 73–80 MB |
+| Linux (glibc) | [BtbN FFmpeg 8.1](https://github.com/BtbN/FFmpeg-Builds/releases/tag/autobuild-2026-11-30-12-45) | 49–57 MB |
+
+Reel verifies the archive, extracts only `ffplay` or `ffplay.exe`, then
+verifies the executable against the [pinned SHA-256 checksums](src/media/ffplay.sha256).
+The archive is discarded.
+The player stays in the per-user cache for future previews. This does not
+replace your installed FFmpeg tools or add ffplay to the system PATH.
+
+Windowed playback needs a graphical desktop and working audio output.
+To use a specific player binary, run
 `reel preview show.toml --ffplay "/path/to/ffplay"`. On Windows, use a
 path such as `--ffplay 'C:\Tools\ffmpeg\bin\ffplay.exe'`.
 
+`--stdout` skips ffplay lookup and download entirely.
 For another player that accepts NUT on standard input, use a binary pipe.
 For example, with mpv in a POSIX shell, run the following command.
 

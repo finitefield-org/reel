@@ -12,6 +12,7 @@ use crate::media::tools::resolve_tool_path;
 use crate::scenario::duration::DurationUs;
 use crate::timeline::model::{ResolvedClipSource, ResolvedTimeline};
 
+mod bar;
 mod hls;
 
 use super::planner::FfmpegPlanner;
@@ -19,6 +20,14 @@ use super::runner::{filter_script, interrupted_flag};
 
 fn validation(message: &str) -> ReelError {
     ReelError::Validation(vec![message.into()])
+}
+
+fn clip_step(clip: &crate::timeline::model::ResolvedClip) -> DurationUs {
+    let overlap = clip
+        .transition_out
+        .as_ref()
+        .map_or(DurationUs::ZERO, |t| t.duration);
+    clip.duration.saturating_sub(overlap)
 }
 
 fn preview_start(timeline: &ResolvedTimeline, args: &PreviewArgs) -> Result<DurationUs, ReelError> {
@@ -29,11 +38,7 @@ fn preview_start(timeline: &ResolvedTimeline, args: &PreviewArgs) -> Result<Dura
             return Err(validation("--clip exceeds the number of clips"));
         }
         for clip in &timeline.clips[..preceding] {
-            let overlap = clip
-                .transition_out
-                .as_ref()
-                .map_or(DurationUs::ZERO, |t| t.duration);
-            start = start.saturating_add(clip.duration.saturating_sub(overlap));
+            start = start.saturating_add(clip_step(clip));
         }
     }
     if start >= timeline.total_duration {
@@ -64,11 +69,7 @@ fn seek(timeline: &mut ResolvedTimeline, start: DurationUs) -> DurationUs {
         if skip < clip.duration {
             break;
         }
-        let overlap = clip
-            .transition_out
-            .as_ref()
-            .map_or(DurationUs::ZERO, |t| t.duration);
-        skip = skip.saturating_sub(clip.duration.saturating_sub(overlap));
+        skip = skip.saturating_sub(clip_step(clip));
         count += 1;
     }
     timeline.clips.drain(..count);
@@ -159,7 +160,7 @@ pub fn play(
 
     // --stdout remains a continuous, forward-only stream for external players.
     let (mut command, _script) =
-        stream_command(&mut timeline, ffmpeg, flag, start, duration, false)?;
+        stream_command(&mut timeline, ffmpeg, flag, start, duration, None)?;
     command.args([
         "-c:v",
         "rawvideo",
@@ -196,7 +197,7 @@ fn stream_command(
     flag: FilterComplexFlag,
     start: DurationUs,
     duration: DurationUs,
-    segment: bool,
+    bar: Option<&bar::Bar>,
 ) -> Result<(Command, tempfile::TempPath), ReelError> {
     let skip = seek(timeline, start);
     // Do not open later sources for a short preview or a single HLS segment.
@@ -208,23 +209,45 @@ fn stream_command(
             break;
         }
         keep += 1;
-        let overlap = clip
-            .transition_out
-            .as_ref()
-            .map_or(DurationUs::ZERO, |t| t.duration);
-        next = next.saturating_add(clip.duration.saturating_sub(overlap));
+        next = next.saturating_add(clip_step(clip));
     }
     timeline.clips.truncate(keep);
     if let Some(last) = timeline.clips.last_mut() {
         last.transition_out = None;
     }
-    let (inputs, mut graph) = FfmpegPlanner::inputs(timeline);
-    if segment {
+    let (mut inputs, mut graph) = FfmpegPlanner::inputs(timeline);
+    if let Some(bar) = bar {
+        let index = timeline
+            .clips
+            .iter()
+            .filter(|c| !matches!(c.source, ResolvedClipSource::Color { .. }))
+            .count()
+            + usize::from(timeline.bgm.is_some());
+        inputs.extend(
+            [
+                "-f",
+                "rawvideo",
+                "-pixel_format",
+                "rgb24",
+                "-video_size",
+                &format!("{}x{}", timeline.output.width, bar.height()),
+                "-framerate",
+                &timeline.output.fps_string(),
+                "-i",
+                "pipe:0",
+            ]
+            .map(std::ffi::OsString::from),
+        );
+        graph.script.push_str(&format!(
+            ";\n{}trim=start={},setpts=PTS-STARTPTS,format=yuv420p[picture];\n[{index}:v]format=yuv420p[bar];\n[picture][bar]vstack=shortest=1[window]",
+            graph.video_label,skip.to_ffmpeg_seconds()
+        ));
+        graph.video_label = "[window]".into();
         // Older PCM Blu-ray encoders require exactly 240 samples per packet.
         let timestamp = skip.to_ffmpeg_seconds();
         graph.script.push_str(&format!(
             ";
-{}atrim=start={timestamp}:duration={},asetpts=PTS-STARTPTS+{timestamp}/TB,aresample=48000,asetnsamples=n=240:p=1[pcm]",
+{}atrim=start={timestamp}:duration={},asetpts=PTS-STARTPTS,aresample=48000,asetnsamples=n=240:p=1[pcm]",
             graph.audio_label, duration.to_ffmpeg_seconds()
         ));
         graph.audio_label = "[pcm]".into();
@@ -240,7 +263,11 @@ fn stream_command(
         .args(["-map", &graph.video_label, "-map", &graph.audio_label])
         .args([
             "-ss",
-            &skip.to_ffmpeg_seconds(),
+            &if bar.is_some() {
+                "0".into()
+            } else {
+                skip.to_ffmpeg_seconds()
+            },
             "-t",
             &duration.to_ffmpeg_seconds(),
         ]);

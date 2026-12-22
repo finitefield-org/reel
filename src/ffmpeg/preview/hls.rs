@@ -49,13 +49,14 @@ impl Session<'_> {
             .duration
             .saturating_sub(offset)
             .min(DurationUs::from_micros(SEGMENT_US));
+        let bar = bar::Bar::new(self.timeline, self.start, self.duration);
         let (mut cmd, _script) = stream_command(
             &mut self.timeline.clone(),
             self.ffmpeg,
             self.flag,
             self.start.saturating_add(offset),
             length,
-            true,
+            Some(&bar),
         )?;
         // Give each independently encoded segment its position on the same clock.
         // PCM avoids encoder priming gaps where two segments meet.
@@ -88,8 +89,11 @@ impl Session<'_> {
             "mpegts",
             "pipe:1",
         ])
+        .stdin(Stdio::piped())
         .stdout(Stdio::piped());
         let mut encoder = Running(cmd.spawn().map_err(process_error)?);
+        let input = encoder.0.stdin.take().expect("piped bar");
+        let writer = std::thread::spawn(move || bar.write(input, offset, length));
         let mut pipe = encoder.0.stdout.take().expect("piped segment");
         let reader = std::thread::spawn(move || {
             let mut data = Vec::new();
@@ -110,6 +114,17 @@ impl Session<'_> {
                         message: format!("cannot generate preview at {offset}s"),
                     });
                 }
+                writer
+                    .join()
+                    .map_err(|_| process_error(io::Error::other("bar writer failed")))?
+                    .or_else(|e| {
+                        if e.kind() == io::ErrorKind::BrokenPipe {
+                            Ok(())
+                        } else {
+                            Err(e)
+                        }
+                    })
+                    .map_err(process_error)?;
                 return Ok(Some(data));
             }
             std::thread::sleep(Duration::from_millis(15));

@@ -581,13 +581,17 @@ duration = 60
     .unwrap();
     let player = dir.path().join("player");
     // Request the final partial segment, then jump back across the cut.
-    std::fs::write(&player, r#"#!/bin/sh
+    std::fs::write(
+        &player,
+        r#"#!/bin/sh
 set -eu
 for url in "$@"; do :; done
 for n in 2 0; do
-    ffmpeg -nostdin -v error -i "${url%/*}/$n.ts" -frames:v 1 -vf scale=1:1 -pix_fmt rgb24 -f rawvideo "$n.rgb"
+    ffmpeg -nostdin -v error -i "${url%/*}/$n.ts" -frames:v 1 -pix_fmt rgb24 -f rawvideo "$n.rgb"
 done
-"#).unwrap();
+"#,
+    )
+    .unwrap();
     std::fs::set_permissions(&player, std::fs::Permissions::from_mode(0o755)).unwrap();
     cargo_bin_cmd!("reel")
         .current_dir(dir.path())
@@ -598,6 +602,16 @@ done
         .timeout(std::time::Duration::from_secs(30))
         .assert()
         .success();
-    assert!(std::fs::read(dir.path().join("2.rgb")).unwrap()[2] > 200);
-    assert!(std::fs::read(dir.path().join("0.rgb")).unwrap()[0] > 200);
+    let late = std::fs::read(dir.path().join("2.rgb")).unwrap();
+    let early = std::fs::read(dir.path().join("0.rgb")).unwrap();
+    assert_eq!(early.len(), 160 * (90 + 22) * 3);
+    assert_eq!(early.len(), late.len());
+    assert!(late[2] > 200 && early[0] > 200);
+    // A join four seconds into a 4.5-second preview lies near x=141.
+    let tick = (94 * 160 + 141) * 3;
+    assert!(early[tick] > 140 && early[tick + 1] > 100);
+    let track = (94 * 160 + 80) * 3;
+    assert!(late[track + 1] > early[track + 1] + 60);
+    let clock = 101 * 160 * 3;
+    assert_ne!(&early[clock..], &late[clock..]);
 }

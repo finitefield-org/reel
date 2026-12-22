@@ -255,6 +255,8 @@ reel preview show.toml --clip 2 --duration 15
   subsequent clips. Choose either `--clip` or `--start`.
 - `--duration` limits playback time. Omit it to play to the end.
 
+The bar below the picture shows elapsed time and total duration for the selected preview range. Gold ticks mark the start of each new clip, including the start of a transition. Right-click the bar to seek. The bar appears only in the preview window.
+
 **Right-click** in the player to seek within the preview range. The left
 edge is the beginning and the right edge is the end. Use **← / →** for
 10 seconds or **↓ / ↑** for one minute backward or forward.

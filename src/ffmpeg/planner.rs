@@ -279,6 +279,7 @@ mod tests {
                 },
             ],
             bgm: Some(ResolvedBgm {
+                source_duration: DurationUs::from_micros(11_000_000),
                 path: PathBuf::from("bgm.mp3"),
                 volume: 0.25,
                 r#loop: true,

@@ -134,6 +134,7 @@ pub struct ResolvedTransition {
 
 #[derive(Debug, Clone)]
 pub struct ResolvedBgm {
+    pub source_duration: DurationUs,
     pub path: PathBuf,
     pub volume: f64,
     pub r#loop: bool,

@@ -547,6 +547,7 @@ fn resolve_bgm(
     }
 
     ok.then_some(ResolvedBgm {
+        source_duration: source_dur?,
         path: bgm.path.clone(),
         volume: bgm.volume,
         r#loop: bgm.r#loop,

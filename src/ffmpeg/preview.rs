@@ -7,10 +7,12 @@ use std::time::Duration;
 
 use crate::cli::PreviewArgs;
 use crate::error::ReelError;
-use crate::media::doctor::detect_filter_complex_flag;
+use crate::media::doctor::{FilterComplexFlag, detect_filter_complex_flag};
 use crate::media::tools::resolve_tool_path;
 use crate::scenario::duration::DurationUs;
 use crate::timeline::model::{ResolvedClipSource, ResolvedTimeline};
+
+mod hls;
 
 use super::planner::FfmpegPlanner;
 use super::runner::{filter_script, interrupted_flag};
@@ -43,12 +45,20 @@ fn preview_start(timeline: &ResolvedTimeline, args: &PreviewArgs) -> Result<Dura
     Ok(start)
 }
 
-// Skip complete clips before decoding, keeping both sides of active transitions.
-// For music, preserve the full graph so loops and fades keep their original timing.
-fn seek(timeline: &mut ResolvedTimeline, mut skip: DurationUs) -> DurationUs {
-    if skip.is_zero() || timeline.bgm.is_some() {
-        return skip;
+// Leave the beginning and end of any active fade in the filter graph.
+fn seek(timeline: &mut ResolvedTimeline, start: DurationUs) -> DurationUs {
+    let mut skip = start;
+    if let Some(bgm) = &timeline.bgm {
+        if start >= bgm.effective_duration {
+            timeline.bgm = None;
+        } else {
+            skip = start.min(bgm.effective_duration.saturating_sub(bgm.fade_out));
+            if skip < bgm.fade_in {
+                return start;
+            }
+        }
     }
+    let target = skip;
     let mut count = 0;
     for clip in &timeline.clips {
         if skip < clip.duration {
@@ -81,7 +91,15 @@ fn seek(timeline: &mut ResolvedTimeline, mut skip: DurationUs) -> DurationUs {
         first.fade_in = DurationUs::ZERO;
         skip = skip.saturating_sub(cut);
     }
-    skip
+    let removed = target.saturating_sub(skip);
+    timeline.total_duration = timeline.total_duration.saturating_sub(removed);
+    if let Some(bgm) = &mut timeline.bgm {
+        let position = bgm.start.saturating_add(removed);
+        bgm.start = DurationUs::from_micros(position.as_micros() % bgm.source_duration.as_micros());
+        bgm.effective_duration = bgm.effective_duration.saturating_sub(removed);
+        bgm.fade_in = DurationUs::ZERO;
+    }
+    start.saturating_sub(removed)
 }
 
 struct Running(Child);
@@ -118,9 +136,6 @@ pub fn play(
     };
     let available = timeline.total_duration.saturating_sub(start);
     let duration = args.duration.unwrap_or(available).min(available);
-    let skip = seek(&mut timeline, start);
-    let (inputs, graph) = FfmpegPlanner::inputs(&timeline);
-    let script = filter_script(&graph.script)?;
     let flag = detect_filter_complex_flag(ffmpeg);
     let interrupted = interrupted_flag();
     interrupted.store(false, Ordering::SeqCst);
@@ -130,6 +145,91 @@ pub fn play(
         duration.to_human()
     );
 
+    if let Some(player) = player_path {
+        return hls::play(
+            &timeline,
+            ffmpeg,
+            flag,
+            &player,
+            start,
+            duration,
+            &interrupted,
+        );
+    }
+
+    // --stdout remains a continuous, forward-only stream for external players.
+    let (mut command, _script) =
+        stream_command(&mut timeline, ffmpeg, flag, start, duration, false)?;
+    command.args([
+        "-c:v",
+        "rawvideo",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "pcm_s16le",
+        "-f",
+        "nut",
+        "pipe:1",
+    ]);
+    let mut producer = Running(command.spawn().map_err(process_error)?);
+    loop {
+        if interrupted.load(Ordering::SeqCst) {
+            return Err(ReelError::Interrupted);
+        }
+        if let Some(exit) = producer.0.try_wait().map_err(process_error)? {
+            return if exit.success() {
+                Ok(())
+            } else {
+                Err(ReelError::FfmpegFailed {
+                    code: exit.code(),
+                    message: "preview stream failed".into(),
+                })
+            };
+        }
+        std::thread::sleep(Duration::from_millis(30));
+    }
+}
+
+fn stream_command(
+    timeline: &mut ResolvedTimeline,
+    ffmpeg: &Path,
+    flag: FilterComplexFlag,
+    start: DurationUs,
+    duration: DurationUs,
+    segment: bool,
+) -> Result<(Command, tempfile::TempPath), ReelError> {
+    let skip = seek(timeline, start);
+    // Do not open later sources for a short preview or a single HLS segment.
+    let end = skip.saturating_add(duration);
+    let mut next = DurationUs::ZERO;
+    let mut keep = 0;
+    for clip in &timeline.clips {
+        if next >= end {
+            break;
+        }
+        keep += 1;
+        let overlap = clip
+            .transition_out
+            .as_ref()
+            .map_or(DurationUs::ZERO, |t| t.duration);
+        next = next.saturating_add(clip.duration.saturating_sub(overlap));
+    }
+    timeline.clips.truncate(keep);
+    if let Some(last) = timeline.clips.last_mut() {
+        last.transition_out = None;
+    }
+    let (inputs, mut graph) = FfmpegPlanner::inputs(timeline);
+    if segment {
+        // Older PCM Blu-ray encoders require exactly 240 samples per packet.
+        let timestamp = skip.to_ffmpeg_seconds();
+        graph.script.push_str(&format!(
+            ";
+{}atrim=start={timestamp}:duration={},asetpts=PTS-STARTPTS+{timestamp}/TB,aresample=48000,asetnsamples=n=240:p=1[pcm]",
+            graph.audio_label, duration.to_ffmpeg_seconds()
+        ));
+        graph.audio_label = "[pcm]".into();
+    }
+    let script = filter_script(&graph.script)?;
     let mut command = Command::new(ffmpeg);
     command
         .stdin(Stdio::null())
@@ -143,79 +243,6 @@ pub fn play(
             &skip.to_ffmpeg_seconds(),
             "-t",
             &duration.to_ffmpeg_seconds(),
-        ])
-        .args([
-            "-c:v",
-            "rawvideo",
-            "-pix_fmt",
-            "yuv420p",
-            "-c:a",
-            "pcm_s16le",
-            "-f",
-            "nut",
-            "pipe:1",
         ]);
-    if player_path.is_some() {
-        command.stdout(Stdio::piped());
-    }
-    let mut producer = Running(command.spawn().map_err(process_error)?);
-    // Retain the read end until the player stops. A normal early quit then
-    // blocks the writer until cleanup instead of reporting a broken pipe.
-    let mut player_command;
-    let mut player = if let Some(path) = player_path {
-        let pipe = producer.0.stdout.take().expect("piped preview stream");
-        player_command = Command::new(&path);
-        let child = player_command
-            .args([
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-autoexit",
-                "-window_title",
-                "reel preview",
-                "-i",
-                "pipe:0",
-            ])
-            .stdin(pipe)
-            .spawn()
-            .map_err(|err| {
-                ReelError::Environment(format!(
-                    "cannot start {}: {err}. Install ffplay or pass --ffplay PATH",
-                    path.display()
-                ))
-            })?;
-        eprintln!("Space: pause/resume   Q: quit");
-        Some(Running(child))
-    } else {
-        None
-    };
-
-    loop {
-        if interrupted.load(Ordering::SeqCst) {
-            return Err(ReelError::Interrupted);
-        }
-        let status = producer.0.try_wait().map_err(process_error)?;
-        let playback = match player.as_mut() {
-            Some(child) => child.0.try_wait().map_err(process_error)?,
-            None => None,
-        };
-        if let Some(exit) = playback
-            && !exit.success()
-        {
-            return Err(ReelError::Environment(format!("ffplay exited with {exit}")));
-        }
-        if let Some(exit) = status
-            && !exit.success()
-        {
-            return Err(ReelError::FfmpegFailed {
-                code: exit.code(),
-                message: "preview stream failed".into(),
-            });
-        }
-        // Closing the player early should stop the producer, including while paused.
-        if playback.is_some() || (player.is_none() && status.is_some()) {
-            return Ok(());
-        }
-        std::thread::sleep(Duration::from_millis(30));
-    }
+    Ok((command, script))
 }

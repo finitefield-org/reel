@@ -255,16 +255,16 @@ reel preview show.toml --clip 2 --duration 15
   subsequent clips. Choose either `--clip` or `--start`.
 - `--duration` limits playback time. Omit it to play to the end.
 
-Preview uses the same clip ranges, image durations, scaling, transitions,
-fades, and audio mix as a build. It streams uncompressed video and PCM
-audio directly to the player. It never creates or replaces the configured
-output video. You can preview a scenario without an `output.path`.
-Encoding quality and file size can only be checked after rendering.
+**Right-click** in the player to seek within the preview range. The left
+edge is the beginning and the right edge is the end. Use **← / →** for
+10 seconds or **↓ / ↑** for one minute backward or forward.
 
-The stream is forward-only. To jump to another point, quit and run the
-command with a new start time. With background music, starting late can
-take longer because reel processes earlier material to preserve loop and
-fade timing.
+Reel serves short segments on demand over loopback (127.0.0.1). A jump
+may take a moment while FFmpeg prepares the destination. The preview
+uses the build's clip ranges, image durations, scaling, transitions,
+fades and audio mix. It leaves the output file untouched and works
+without `output.path`. Check final quality and size after rendering.
+The `--stdout` pipe remains forward-only.
 
 ### Preview player setup
 

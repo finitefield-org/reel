@@ -18,6 +18,9 @@ pub enum Command {
     /// Build a video from a scenario TOML file
     Build(BuildArgs),
     /// Play a scenario with audio without writing the output file
+    ///
+    /// Right-click to seek within the preview. Left/Right skip 10 seconds,
+    /// Down/Up skip one minute. Space pauses or resumes. Q quits.
     Preview(PreviewArgs),
     /// Join video ranges in order, using seconds or HH:MM:SS.mmm
     Join(JoinArgs),

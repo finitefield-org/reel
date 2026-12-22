@@ -553,3 +553,51 @@ duration = 0.2
         .success()
         .stderr(predicate::str::contains("ffplay").not());
 }
+
+#[cfg(unix)]
+#[test]
+fn windowed_preview_serves_seeks_in_both_directions() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempdir().unwrap();
+    let config = dir.path().join("show.toml");
+    std::fs::write(
+        &config,
+        r##"
+version = 1
+[output]
+width = 160
+height = 90
+fps = 30
+[[clips]]
+type = "color"
+color = "#ff0000"
+duration = 120
+[[clips]]
+type = "color"
+color = "#0000ff"
+duration = 60
+"##,
+    )
+    .unwrap();
+    let player = dir.path().join("player");
+    // Request the final partial segment, then jump back across the cut.
+    std::fs::write(&player, r#"#!/bin/sh
+set -eu
+for url in "$@"; do :; done
+for n in 2 0; do
+    ffmpeg -nostdin -v error -i "${url%/*}/$n.ts" -frames:v 1 -vf scale=1:1 -pix_fmt rgb24 -f rawvideo "$n.rgb"
+done
+"#).unwrap();
+    std::fs::set_permissions(&player, std::fs::Permissions::from_mode(0o755)).unwrap();
+    cargo_bin_cmd!("reel")
+        .current_dir(dir.path())
+        .arg("preview")
+        .arg(config)
+        .args(["--start", "116", "--duration", "4.5", "--ffplay"])
+        .arg(player)
+        .timeout(std::time::Duration::from_secs(30))
+        .assert()
+        .success();
+    assert!(std::fs::read(dir.path().join("2.rgb")).unwrap()[2] > 200);
+    assert!(std::fs::read(dir.path().join("0.rgb")).unwrap()[0] > 200);
+}
